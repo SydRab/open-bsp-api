@@ -660,19 +660,39 @@ export async function processWhatsAppWebhookPayload(
         // live-fetching Meta on every view. A miss (no cached row yet) is
         // not an error: the next list sync creates the row properly.
         if (field === "message_template_status_update") {
-          const updated = await updateTemplateStatus(
+          const previous = await updateTemplateStatus(
             client,
             address.organization_id,
             value.message_template_id.toString(),
             value.event,
             value.reason === "NONE" ? null : value.reason,
+            value.message_template_category,
           );
 
-          if (!updated) {
+          if (!previous) {
             log.info(
               "message_template_status_update named a template crm.templates doesn't have yet",
               { organization_id: address.organization_id, value },
             );
+          } else if (
+            value.message_template_category &&
+            value.message_template_category !== previous.category
+          ) {
+            // [crm] P4-07: Meta can reclassify a template at any status
+            // transition, not only at creation -- this is the ongoing
+            // half of the "detects Meta reclassification" roadmap line
+            // (createTemplate's own create-time check, whatsapp-management/
+            // templates.ts, is the other half).
+            await client.schema("crm").rpc("alert_template_category_flagged", {
+              p_organization_id: address.organization_id,
+              p_template_name: previous.name,
+              p_language: previous.language,
+              p_reason: "meta_reclassified",
+              p_details: {
+                declared_category: previous.category,
+                assigned_category: value.message_template_category,
+              },
+            }).throwOnError();
           }
         } else if (field === "message_template_quality_update") {
           const updated = await updateTemplateQuality(

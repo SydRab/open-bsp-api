@@ -180,6 +180,13 @@ grant execute on function crm.mark_all_notifications_read(uuid) to authenticated
 -- "no grant needed beyond the blanket service_role baseline" shape as the
 -- speed-to-lead engine above.
 
+-- Template category rules (P4-07, 10-29zp) -- crm.alert_template_category_flagged
+-- is called directly by edge functions (whatsapp-management, the webhook
+-- processor), always as service_role, never a member action -- same "no
+-- grant needed beyond the blanket service_role baseline" shape as
+-- crm.record_consent_event/crm.try_consume_send_token above, which are
+-- edge-function-only callers too despite not being `_`-prefixed.
+
 -- Disclaimers (P1-07). render_with_disclaimer is what senders call (edge
 -- functions as service_role; also members and keys, for previews).
 grant execute on function crm.get_disclaimers(uuid) to anon, authenticated;

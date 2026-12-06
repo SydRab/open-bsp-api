@@ -1536,6 +1536,9 @@ isOneToOne: false
 "admin_upgrade_organization_pack":
 { Args: { "p_admin_id": string,"p_organization_id": string,"p_version": number }; Returns: number
                            },
+"alert_template_category_flagged":
+{ Args: { "p_details"?: Json,"p_language": string,"p_organization_id": string,"p_reason": string,"p_template_name": string }; Returns: undefined
+                           },
 "apply_default_pack":
 { Args: { "p_organization_id": string }; Returns: undefined
                            },

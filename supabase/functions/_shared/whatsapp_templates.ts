@@ -47,29 +47,50 @@ export async function upsertTemplateFromMeta(
  * matches (the webhook arrived before any sync ever ran, or the template
  * was created outside our UI), this is a no-op: the next list sync creates
  * the row properly rather than this writing a partial one with no
- * components. */
+ * components.
+ *
+ * [crm] P4-07: this event's own payload carries the template's current
+ * category (message_template_category) alongside the status -- Meta can
+ * reclassify a template at any status transition, not only at creation.
+ * new_category is optional because the webhook field itself is (confirmed
+ * present in Meta's documented schema, but this project treats it
+ * defensively since every other field here already is); omitting it
+ * leaves the stored category untouched. Returns the row's PREVIOUS name/
+ * language/category (not just a found boolean) so the caller can detect
+ * and alert on a real change without a second read. */
 export async function updateTemplateStatus(
   client: SupabaseClient<Database>,
   organization_id: string,
   meta_id: string,
   status: string,
   rejection_reason: string | null,
-): Promise<boolean> {
-  const { data, error } = await client
+  new_category?: string,
+): Promise<{ name: string; language: string; category: string } | null> {
+  const { data: previous, error: readError } = await client
+    .schema("crm")
+    .from("templates")
+    .select("name, language, category")
+    .eq("organization_id", organization_id)
+    .eq("meta_id", meta_id)
+    .maybeSingle();
+
+  if (readError) throw readError;
+  if (!previous) return null;
+
+  const { error } = await client
     .schema("crm")
     .from("templates")
     .update({
       status,
       rejection_reason,
       synced_at: new Date().toISOString(),
+      ...(new_category ? { category: new_category } : {}),
     })
     .eq("organization_id", organization_id)
-    .eq("meta_id", meta_id)
-    .select("id")
-    .maybeSingle();
+    .eq("meta_id", meta_id);
 
   if (error) throw error;
-  return !!data;
+  return previous;
 }
 
 /** Applied by the message_template_quality_update webhook. Same matching

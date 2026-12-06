@@ -5,8 +5,33 @@ import { HTTPException } from "jsr:@hono/hono/http-exception";
 import { ContentfulStatusCode } from "jsr:@hono/hono/utils/http-status";
 import { getWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
 import { upsertTemplateFromMeta } from "../_shared/whatsapp_templates.ts";
+import {
+  extractTemplateText,
+  scanForMarketingLanguage,
+} from "../_shared/template_category_rules.ts";
 
 const API_VERSION = "v24.0";
+
+/** [crm] P4-07: CLAUDE.md -- "Template category rules (marketing vs
+ * utility vs authentication) are enforced before submission." Never
+ * checked against MARKETING (marketing language there is the point).
+ * Hard block, no override -- same zero-exception bar every other
+ * compliance gate in this app already holds to. */
+function assertNotMarketingLanguage(template: TemplateData): void {
+  if (template.category === "MARKETING") return;
+
+  const matched = scanForMarketingLanguage(
+    extractTemplateText(template.components),
+  );
+
+  if (matched) {
+    throw new HTTPException(422, {
+      message:
+        `This template is declared ${template.category} but its text reads as marketing (matched "${matched}"). ` +
+        `Either remove that language or submit it as a MARKETING template.`,
+    });
+  }
+}
 
 async function getBusinessCredentials(
   client: SupabaseClient<Database>,
@@ -81,6 +106,29 @@ export async function syncTemplates(
       organization_address,
       template,
     );
+
+    // [crm] P4-07: audits templates that predate this check, or were
+    // created outside our own editor (Meta's own UI, a pack import before
+    // the gate existed) -- can't block data Meta already accepted, so this
+    // flags rather than throws, same alert path createTemplate/editTemplate
+    // use for a declared-vs-assigned mismatch.
+    if (template.category !== "MARKETING") {
+      const matched = scanForMarketingLanguage(
+        extractTemplateText(template.components),
+      );
+      if (matched) {
+        await client.schema("crm").rpc("alert_template_category_flagged", {
+          p_organization_id: organization_id,
+          p_template_name: template.name,
+          p_language: template.language,
+          p_reason: "heuristic_match",
+          p_details: {
+            declared_category: template.category,
+            matched_phrase: matched,
+          },
+        }).throwOnError();
+      }
+    }
   }
 
   return { synced: templates.length };
@@ -127,6 +175,8 @@ export async function createTemplate(
   status: string;
   category: string;
 }> {
+  assertNotMarketingLanguage(template);
+
   const { waba_id, access_token } = await getBusinessCredentials(
     client,
     organization_id,
@@ -169,7 +219,11 @@ export async function createTemplate(
   };
 
   // The create response doesn't echo the full object back -- build one from
-  // what was submitted plus what Meta assigned (id, status).
+  // what was submitted plus what Meta assigned (id, status, category).
+  // category in particular must come from Meta's own response, not the
+  // submitted template -- allow_category_change above means Meta can (and
+  // sometimes does) assign a different one than what was requested, even
+  // at creation time, before any status_update webhook ever fires.
   await upsertTemplateFromMeta(
     client,
     organization_id,
@@ -178,9 +232,23 @@ export async function createTemplate(
       ...template,
       id: created.id,
       status: created.status as TemplateData["status"],
+      category: created.category as TemplateData["category"],
     },
     pack_item_key,
   );
+
+  if (created.category !== template.category) {
+    await client.schema("crm").rpc("alert_template_category_flagged", {
+      p_organization_id: organization_id,
+      p_template_name: template.name,
+      p_language: template.language,
+      p_reason: "meta_reclassified",
+      p_details: {
+        declared_category: template.category,
+        assigned_category: created.category,
+      },
+    }).throwOnError();
+  }
 
   return created;
 }
@@ -193,6 +261,8 @@ export async function editTemplate(
 ): Promise<{
   success: boolean;
 }> {
+  assertNotMarketingLanguage(template);
+
   const { access_token } = await getBusinessCredentials(
     client,
     organization_id,
