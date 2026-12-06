@@ -170,8 +170,11 @@ begin
     if v_component not in ('header', 'body') then
       raise exception 'variable_mapping component must be header or body' using errcode = '22023';
     end if;
-    if v_type not in ('fixed', 'field') then
-      raise exception 'variable_mapping entry type must be fixed or field' using errcode = '22023';
+    -- [crm] P4-10: 'tracked_link' is a third placeholder kind -- its own
+    -- 'value' is a destination URL, not a literal or a field name.
+    if v_type not in ('fixed', 'field', 'tracked_link') then
+      raise exception 'variable_mapping entry type must be fixed, field, or tracked_link'
+        using errcode = '22023';
     end if;
 
     if v_type = 'field' then
@@ -180,6 +183,15 @@ begin
         and crm.custom_field_definition(p_organization_id, 'contact', v_field_key) is null then
         raise exception 'unknown contact field %', v_field_key using errcode = '22023';
       end if;
+    end if;
+
+    -- coalesce(..., true): a NULL value (missing 'value' key) must fail
+    -- this check, not silently pass it -- `null !~* pattern` evaluates to
+    -- NULL, which `if` treats as false, so the bare comparison alone
+    -- would let a tracked_link entry with no destination through.
+    if v_type = 'tracked_link'
+      and coalesce(v_entry->>'value' !~* '^https?://', true) then
+      raise exception 'tracked_link destination must be an http(s) URL' using errcode = '22023';
     end if;
   end loop;
 end;
@@ -614,14 +626,21 @@ $$;
 -- once P4-06 fans out to a segment's real members). A slot with no mapping
 -- entry (should not happen -- validated at save time) renders as empty
 -- rather than failing the whole test send.
+--
+-- [crm] P4-10: a 'tracked_link' entry still creates a real crm.tracked_links
+-- row (campaign_id set, campaign_recipient_id null -- a test send has no
+-- recipient row) so the test actually exercises a working redirect, not a
+-- fake preview link. No longer `stable` for the same reason as
+-- crm._render_campaign_recipient_params.
 create function crm._render_campaign_component_params(
   p_variable_mapping jsonb,
   p_component text,
   p_count int,
-  p_example_values text[]
+  p_example_values text[],
+  p_organization_id uuid,
+  p_campaign_id uuid
 ) returns jsonb
 language plpgsql
-stable
 set search_path to ''
 as $$
 declare
@@ -629,6 +648,7 @@ declare
   v_i int;
   v_entry jsonb;
   v_value text;
+  v_token text;
 begin
   for v_i in 1..p_count loop
     select e into v_entry from jsonb_array_elements(p_variable_mapping) e
@@ -638,6 +658,9 @@ begin
       v_value := '';
     elsif v_entry->>'type' = 'fixed' then
       v_value := v_entry->>'value';
+    elsif v_entry->>'type' = 'tracked_link' then
+      v_token := crm._create_tracked_link(p_organization_id, v_entry->>'value', p_campaign_id, null);
+      v_value := crm._link_tracker_url(v_token);
     else
       v_value := coalesce(p_example_values[v_i], '');
     end if;
@@ -730,7 +753,8 @@ begin
       jsonb_build_object(
         'type', 'header',
         'parameters', crm._render_campaign_component_params(
-          v_campaign.variable_mapping, 'header', v_header_n, v_examples_header
+          v_campaign.variable_mapping, 'header', v_header_n, v_examples_header,
+          v_campaign.organization_id, v_campaign.id
         )
       )
     );
@@ -741,7 +765,8 @@ begin
       jsonb_build_object(
         'type', 'body',
         'parameters', crm._render_campaign_component_params(
-          v_campaign.variable_mapping, 'body', v_body_n, v_examples_body
+          v_campaign.variable_mapping, 'body', v_body_n, v_examples_body,
+          v_campaign.organization_id, v_campaign.id
         )
       )
     );

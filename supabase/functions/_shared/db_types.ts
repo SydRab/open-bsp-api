@@ -713,6 +713,40 @@ isOneToOne: false
       referencedColumns: ["organization_id","id"]
     }
                   ]
+                },"link_clicks": {
+                  Row: {
+                    "created_at": string,"id": string,"ip_hash": string | null,"is_bot": boolean,"organization_id": string,"tracked_link_id": string,"user_agent": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: string,"ip_hash"?: string | null,"is_bot"?: boolean,"organization_id": string,"tracked_link_id": string,"user_agent"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"ip_hash"?: string | null,"is_bot"?: boolean,"organization_id"?: string,"tracked_link_id"?: string,"user_agent"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "link_clicks_tracked_link_id_fkey"
+      columns: ["tracked_link_id"]
+isOneToOne: false
+      referencedRelation: "tracked_links"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"link_tracker_config": {
+                  Row: {
+                    "base_url": string,"id": boolean
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "base_url": string,"id"?: boolean
+                  }
+                  Update: {
+                    "base_url"?: string,"id"?: boolean
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"member_address_access": {
                   Row: {
                     "address": string,"agent_id": string,"created_at": string,"organization_id": string,"service": Database["public"]['Enums']["service"]
@@ -1355,6 +1389,32 @@ isOneToOne: false
       referencedColumns: ["key"]
     }
                   ]
+                },"tracked_links": {
+                  Row: {
+                    "campaign_id": string | null,"campaign_recipient_id": string | null,"created_at": string,"destination_url": string,"id": string,"organization_id": string,"token": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id"?: string | null,"campaign_recipient_id"?: string | null,"created_at"?: string,"destination_url": string,"id"?: string,"organization_id": string,"token": string
+                  }
+                  Update: {
+                    "campaign_id"?: string | null,"campaign_recipient_id"?: string | null,"created_at"?: string,"destination_url"?: string,"id"?: string,"organization_id"?: string,"token"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "tracked_links_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "tracked_links_campaign_recipient_id_fkey"
+      columns: ["campaign_recipient_id"]
+isOneToOne: false
+      referencedRelation: "campaign_recipients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"trial_bookings": {
                   Row: {
                     "cancelled_at": string | null,"confirmed_at": string,"created_at": string,"id": string,"lead_id": string,"organization_id": string,"reminder_sent_at": string | null,"slot_end": string,"slot_start": string,"status": string,"updated_at": string
@@ -1421,6 +1481,9 @@ isOneToOne: false
 "_create_notification":
 { Args: { "p_agent_id": string,"p_body": string,"p_kind": string,"p_lead_id"?: string,"p_organization_id": string,"p_title": string }; Returns: undefined
                            },
+"_create_tracked_link":
+{ Args: { "p_campaign_id"?: string,"p_campaign_recipient_id"?: string,"p_destination_url": string,"p_organization_id": string }; Returns: string
+                           },
 "_enqueue_conversion_event":
 { Args: { "p_lead_id": string,"p_organization_id": string,"p_trigger_type": string,"p_trigger_value": string }; Returns: undefined
                            },
@@ -1454,11 +1517,17 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"_generate_short_token":
+{ Args: { "p_length"?: number }; Returns: string
+                           },
 "_lead_escalation_managers":
 { Args: { "p_agent_id": string,"p_organization_id": string }; Returns: string[]
                            },
 "_lead_visible_to_caller":
 { Args: { "p_lead_id": string }; Returns: boolean
+                           },
+"_link_tracker_url":
+{ Args: { "p_token": string }; Returns: string
                            },
 "_match_assignment_rule":
 { Args: { "p_lead_id": string,"p_organization_id": string }; Returns: string
@@ -1488,10 +1557,10 @@ isOneToOne: false
 { Args: { "p_organization_id": string,"p_team_id": string }; Returns: string
                            },
 "_render_campaign_component_params":
-{ Args: { "p_component": string,"p_count": number,"p_example_values": (string)[],"p_variable_mapping": Json }; Returns: Json
+{ Args: { "p_campaign_id": string,"p_component": string,"p_count": number,"p_example_values": (string)[],"p_organization_id": string,"p_variable_mapping": Json }; Returns: Json
                            },
 "_render_campaign_recipient_params":
-{ Args: { "p_component": string,"p_contact": Omit<Database["crm"]['Tables']["contacts"]['Row'], Database["crm"]['Tables']["contacts"]['ComputedFields']>,"p_count": number,"p_variable_mapping": Json }; Returns: Json
+{ Args: { "p_campaign_id": string,"p_campaign_recipient_id": string,"p_component": string,"p_contact": Omit<Database["crm"]['Tables']["contacts"]['Row'], Database["crm"]['Tables']["contacts"]['ComputedFields']>,"p_count": number,"p_organization_id": string,"p_variable_mapping": Json }; Returns: Json
                            },
 "_resolve_contact_whatsapp_address":
 { Args: { "p_contact_id": string,"p_organization_id": string }; Returns: string
@@ -1816,6 +1885,11 @@ isOneToOne: false
               "action": string,"actor_agent_id": string,"actor_name": string,"actor_type": string,"created_at": string,"details": Json,"id": number
             }[]
                            },
+"get_link_click_stats":
+{ Args: { "p_campaign_id": string }; Returns: {
+              "campaign_recipient_id": string,"contact_id": string,"total_clicks": number,"unique_human_clicks": number
+            }[]
+                           },
 "get_my_invitation_roles":
 { Args: Record<PropertyKey, never>; Returns: {
               "invitation_id": string,"role_key": string,"role_name": string
@@ -1960,6 +2034,9 @@ isOneToOne: false
                            },
 "record_import_attestation":
 { Args: { "p_marked_opted_in_count": number,"p_organization_id": string,"p_row_count": number }; Returns: undefined
+                           },
+"record_link_click":
+{ Args: { "p_ip_hash": string,"p_is_bot": boolean,"p_token": string,"p_user_agent": string }; Returns: string
                            },
 "refresh_segment":
 { Args: { "p_segment_id": string }; Returns: undefined

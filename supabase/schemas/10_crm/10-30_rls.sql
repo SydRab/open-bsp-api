@@ -359,6 +359,26 @@ create policy "members can read their orgs campaign recipients"
 on crm.campaign_recipients for select to authenticated, anon
 using (organization_id in (select public.get_authorized_orgs('member')));
 
+-- Link tracker (P4-10) -------------------------------------------------------
+
+alter table crm.tracked_links enable row level security;
+alter table crm.link_clicks enable row level security;
+alter table crm.link_tracker_config enable row level security;
+
+create policy "members can read their orgs tracked links"
+on crm.tracked_links for select to authenticated, anon
+using (organization_id in (select public.get_authorized_orgs('member')));
+
+create policy "members can read their orgs link clicks"
+on crm.link_clicks for select to authenticated, anon
+using (organization_id in (select public.get_authorized_orgs('member')));
+
+-- Deliberately no select policy for anon/authenticated on
+-- link_tracker_config: a deployment-wide setting, not tenant data -- same
+-- treatment as crm.platform_admins above. Only service_role (the
+-- _link_tracker_url helper, called from inside a SECURITY DEFINER/internal
+-- function) reads it.
+
 -- Assignments (P2-09c) ------------------------------------------------------------
 
 alter table crm.conversation_assignments enable row level security;

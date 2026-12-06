@@ -58,6 +58,11 @@ verify_jwt = false
 import_map = "./functions/deno.json"
 entrypoint = "./functions/instagram-webhook/index.ts"
 
+[functions.crm-link-redirect]
+verify_jwt = false
+import_map = "./functions/deno.json"
+entrypoint = "./functions/crm-link-redirect/index.ts"
+
 [functions.whatsapp-management]
 verify_jwt = false
 import_map = "./functions/deno.json"

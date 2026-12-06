@@ -187,6 +187,17 @@ grant execute on function crm.mark_all_notifications_read(uuid) to authenticated
 -- crm.record_consent_event/crm.try_consume_send_token above, which are
 -- edge-function-only callers too despite not being `_`-prefixed.
 
+-- Link tracker (P4-10, 10-29zq). crm.record_link_click is edge-function-only
+-- (crm-link-redirect, service_role, no user session) -- same "no grant
+-- needed beyond the blanket service_role baseline" shape as
+-- alert_template_category_flagged above. _generate_short_token/
+-- _create_tracked_link/_link_tracker_url are only ever reached from inside
+-- an already-SECURITY DEFINER caller (sweep_campaign_fan_out,
+-- send_test_campaign_message), same "no grant needed, inherits the
+-- definer's privilege" shape as every other `_`-prefixed helper in 10-29zo.
+-- get_link_click_stats is the one member-callable read.
+grant execute on function crm.get_link_click_stats(uuid) to authenticated;
+
 -- Disclaimers (P1-07). render_with_disclaimer is what senders call (edge
 -- functions as service_role; also members and keys, for previews).
 grant execute on function crm.get_disclaimers(uuid) to anon, authenticated;

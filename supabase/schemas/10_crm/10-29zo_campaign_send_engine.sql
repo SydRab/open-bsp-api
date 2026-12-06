@@ -132,14 +132,22 @@ $$;
 -- fallback behaviors (blank-if-missing for a real send vs. the template's
 -- own example for a preview) are different enough in intent that forcing
 -- one signature to cover both would need its own branching flag anyway.
+--
+-- [crm] P4-10: a 'tracked_link' entry creates one crm.tracked_links row
+-- per placeholder per recipient (so a click can be attributed to this
+-- exact recipient) and fills the slot with that link's own short redirect
+-- URL instead of the raw destination. This is why the function can no
+-- longer be `stable` -- it now writes.
 create function crm._render_campaign_recipient_params(
   p_variable_mapping jsonb,
   p_component text,
   p_count int,
-  p_contact crm.contacts
+  p_contact crm.contacts,
+  p_organization_id uuid,
+  p_campaign_id uuid,
+  p_campaign_recipient_id uuid
 ) returns jsonb
 language plpgsql
-stable
 set search_path to ''
 as $$
 declare
@@ -148,6 +156,7 @@ declare
   v_entry jsonb;
   v_field text;
   v_value text;
+  v_token text;
 begin
   for v_i in 1..p_count loop
     select e into v_entry from jsonb_array_elements(p_variable_mapping) e
@@ -157,6 +166,11 @@ begin
       v_value := '';
     elsif v_entry->>'type' = 'fixed' then
       v_value := v_entry->>'value';
+    elsif v_entry->>'type' = 'tracked_link' then
+      v_token := crm._create_tracked_link(
+        p_organization_id, v_entry->>'value', p_campaign_id, p_campaign_recipient_id
+      );
+      v_value := crm._link_tracker_url(v_token);
     else
       v_field := v_entry->>'value';
       if v_field = 'display_name' then
@@ -193,6 +207,7 @@ declare
   v_conversation_id uuid;
   v_message_components jsonb := '[]'::jsonb;
   v_message_id uuid;
+  v_recipient_id uuid;
 begin
   v_address := crm._resolve_contact_whatsapp_address(p_campaign.organization_id, p_contact.id);
 
@@ -203,12 +218,16 @@ begin
     return;
   end if;
 
+  select id into v_recipient_id from crm.campaign_recipients
+  where campaign_id = p_campaign.id and contact_id = p_contact.id;
+
   if p_header_n > 0 then
     v_message_components := v_message_components || jsonb_build_array(
       jsonb_build_object(
         'type', 'header',
         'parameters', crm._render_campaign_recipient_params(
-          p_campaign.variable_mapping, 'header', p_header_n, p_contact
+          p_campaign.variable_mapping, 'header', p_header_n, p_contact,
+          p_campaign.organization_id, p_campaign.id, v_recipient_id
         )
       )
     );
@@ -219,7 +238,8 @@ begin
       jsonb_build_object(
         'type', 'body',
         'parameters', crm._render_campaign_recipient_params(
-          p_campaign.variable_mapping, 'body', p_body_n, p_contact
+          p_campaign.variable_mapping, 'body', p_body_n, p_contact,
+          p_campaign.organization_id, p_campaign.id, v_recipient_id
         )
       )
     );
