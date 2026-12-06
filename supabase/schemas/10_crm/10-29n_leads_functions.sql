@@ -652,7 +652,12 @@ begin
 
   perform crm.write_audit(
     v_lead.organization_id, 'lead.status_changed', 'lead', p_lead_id::text,
-    jsonb_build_object('from_status', v_lead.status, 'to_status', p_status)
+    jsonb_build_object(
+      'from_status', v_lead.status, 'to_status', p_status,
+      -- [crm] so the lead history timeline (crm.get_lead_history) can show
+      -- which reason was picked, not just that the lead was dropped.
+      'drop_reason_id', case when p_status = 'dropped' then p_drop_reason_id else null end
+    )
   );
 end;
 $$;

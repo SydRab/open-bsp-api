@@ -5,7 +5,7 @@
 begin;
 \ir _helpers.psql
 
-select plan(34);
+select plan(35);
 
 select tests.create_user('owner@test.local') as owner_user \gset
 select tests.create_user('other.owner@test.local') as other_user \gset
@@ -108,6 +108,14 @@ select is(
 
 -- Move it to dropped, then prove reopening via find_or_create_lead works.
 select crm.set_lead_status(:'lead_asha', 'dropped', :'reason_pricing');
+select isnt_empty(
+  format(
+    $$ select 1 from crm.audit_log where action = 'lead.status_changed' and target_id = %L
+       and (details->>'drop_reason_id')::uuid = %L $$,
+    :'lead_asha', :'reason_pricing'
+  ),
+  'set_lead_status audits the drop_reason_id, not just the status, so the lead history can show it'
+);
 select crm.find_or_create_lead(:'org', :'asha', 'organic') as lead_asha_reopened \gset
 select is(
   (select status from crm.leads where id = :'lead_asha_reopened'),
