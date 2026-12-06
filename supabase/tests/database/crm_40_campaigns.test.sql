@@ -5,10 +5,16 @@
 -- fan-out send engine) does not exist yet, so the only real send tested
 -- here is crm.send_test_campaign_message -- one message to the caller's
 -- own connected number.
+--
+-- P4-05: approval workflow. Scheduling requires approval_status =
+-- 'approved' (gated `broadcasts.approve`, distinct from `broadcasts.
+-- create` -- the marketing preset never gets the former by default), and
+-- any edit resets approval (and un-schedules) since a reviewer should
+-- never approve content that then quietly changes.
 begin;
 \ir _helpers.psql
 
-select plan(19);
+select plan(38);
 
 select tests.create_user('owner@test.local') as owner_user \gset
 select tests.create_user('marketing@test.local') as marketing_user \gset
@@ -158,13 +164,106 @@ select throws_ok(
   '22023', null, 'update_campaign re-validates the mapping against the template every time'
 );
 
+-- Approval workflow (P4-05) ----------------------------------------------------------------
+-- Uniform, no role-based bypass: every campaign needs an explicit
+-- approval before it can be scheduled, gated `broadcasts.approve` --
+-- distinct from `broadcasts.create` -- so a marketing-role creator cannot
+-- approve their own work by default; only owner/admin can out of the box.
+
+select is(
+  (select approval_status from crm.campaigns where id = :'campaign_id'),
+  'draft',
+  'a new campaign starts with no approval submitted'
+);
+
+select throws_ok(
+  format($$ select crm.schedule_campaign(%L, (current_date + 365), '10:00') $$, :'campaign_id'),
+  '22023', null, 'a campaign cannot be scheduled before it is approved'
+);
+
+select tests.as_user('rep@test.local');
+select throws_ok(
+  format($$ select crm.submit_campaign_for_approval(%L) $$, :'campaign_id'),
+  '42501', null, 'a sales_rep (no broadcasts.create) cannot submit a campaign for approval'
+);
+
+select tests.as_user('marketing@test.local');
+select lives_ok(
+  format($$ select crm.submit_campaign_for_approval(%L) $$, :'campaign_id'),
+  'marketing (has broadcasts.create) can submit its own campaign'
+);
+select is(
+  (select approval_status from crm.campaigns where id = :'campaign_id'),
+  'pending',
+  'submitting moves the campaign to pending'
+);
+
+select throws_ok(
+  format($$ select crm.approve_campaign(%L) $$, :'campaign_id'),
+  '42501', null, 'marketing (no broadcasts.approve) cannot approve its own campaign'
+);
+
+select tests.as_user('owner@test.local');
+select throws_ok(
+  format($$ select crm.reject_campaign(%L, '') $$, :'campaign_id'),
+  '22023', null, 'rejecting with an empty reason is refused'
+);
+select lives_ok(
+  format($$ select crm.reject_campaign(%L, 'Promises guaranteed returns -- rewrite before resubmitting') $$, :'campaign_id'),
+  'owner (has broadcasts.approve) can reject, with a reason'
+);
+select results_eq(
+  format(
+    $$ select approval_status, rejection_reason from crm.campaigns where id = %L $$,
+    :'campaign_id'
+  ),
+  $$ values ('rejected'::text, 'Promises guaranteed returns -- rewrite before resubmitting'::text) $$,
+  'rejection is recorded with its reason'
+);
+select throws_ok(
+  format($$ select crm.reject_campaign(%L, 'again') $$, :'campaign_id'),
+  '22023', null, 'only a campaign pending approval can be rejected -- a rejected one cannot be rejected again'
+);
+
+select tests.as_user('marketing@test.local');
+select crm.submit_campaign_for_approval(:'campaign_id');
+select is(
+  (select rejection_reason from crm.campaigns where id = :'campaign_id'),
+  null::text,
+  're-submitting after a rejection clears the old rejection_reason'
+);
+select throws_ok(
+  format($$ select crm.approve_campaign(%L) $$, :'campaign_id'),
+  '42501', null, 'marketing still cannot approve, even its own re-submission'
+);
+
+select tests.as_user('owner@test.local');
+select lives_ok(
+  format($$ select crm.approve_campaign(%L) $$, :'campaign_id'),
+  'owner can approve'
+);
+select is(
+  (select approval_status from crm.campaigns where id = :'campaign_id'),
+  'approved',
+  'approving moves the campaign to approved'
+);
+select isnt(
+  (select approved_by from crm.campaigns where id = :'campaign_id'),
+  null::uuid,
+  'approved_by records who decided'
+);
+select throws_ok(
+  format($$ select crm.approve_campaign(%L) $$, :'campaign_id'),
+  '22023', null, 'only a campaign pending approval can be approved -- an already-approved one cannot be approved again'
+);
+
 -- Scheduling, in the organization's own timezone -----------------------------------------
 
 select crm.schedule_campaign(:'campaign_id', (current_date + 365), '10:00');
 select is(
   (select status from crm.campaigns where id = :'campaign_id'),
   'scheduled',
-  'schedule_campaign marks the campaign scheduled'
+  'schedule_campaign marks the campaign scheduled, now that it is approved'
 );
 select is(
   (select scheduled_at from crm.campaigns where id = :'campaign_id'),
@@ -187,6 +286,22 @@ select is(
   (select scheduled_at from crm.campaigns where id = :'campaign_id'),
   null::timestamptz,
   'unschedule_campaign clears scheduled_at'
+);
+select is(
+  (select approval_status from crm.campaigns where id = :'campaign_id'),
+  'approved',
+  'unschedule_campaign does not touch the approval itself -- still approved'
+);
+
+select crm.schedule_campaign(:'campaign_id', (current_date + 365), '10:00');
+select crm.update_campaign(:'campaign_id', 'Diwali Mega Sale (revised)', :'seg', :'valid_mapping'::jsonb);
+select results_eq(
+  format(
+    $$ select approval_status, status, scheduled_at from crm.campaigns where id = %L $$,
+    :'campaign_id'
+  ),
+  $$ values ('draft'::text, 'draft'::text, null::timestamptz) $$,
+  'editing an approved, scheduled campaign resets both the approval and the schedule -- a reviewer never approves content that then quietly changes'
 );
 
 -- Cost estimate ---------------------------------------------------------------------------
@@ -229,26 +344,32 @@ select results_eq(
   'the test message renders a fixed value as-is and a field-mapped slot from the template''s own example text -- there is no real recipient at test-send time (that only happens once P4-06 fans out to a segment)'
 );
 
--- delete_campaign -------------------------------------------------------------------------
-
-select crm.delete_campaign(:'campaign_id');
-select is(
-  (select count(*)::int from crm.campaigns where id = :'campaign_id'),
-  0,
-  'delete_campaign removes the campaign'
-);
-
 -- Cross-org isolation ---------------------------------------------------------------------
 
 select tests.as_postgres();
 select tests.create_user('other.owner@test.local') as other_owner \gset
 select tests.as_user('owner@test.local');
 select tests.create_org('other.owner@test.local', 'Other Campaigns Org') as other_org \gset
+
 select tests.as_user('other.owner@test.local');
+select throws_ok(
+  format($$ select crm.approve_campaign(%L) $$, :'campaign_id'),
+  '42501', null, 'another org''s owner cannot approve a campaign that is not theirs'
+);
 select is(
   (select count(*)::int from crm.campaigns where organization_id = :'other_org'),
   0,
   'a different org has no campaigns -- confirms the org filter, not a leak'
+);
+
+-- delete_campaign -------------------------------------------------------------------------
+
+select tests.as_user('owner@test.local');
+select crm.delete_campaign(:'campaign_id');
+select is(
+  (select count(*)::int from crm.campaigns where id = :'campaign_id'),
+  0,
+  'delete_campaign removes the campaign'
 );
 
 select * from finish();

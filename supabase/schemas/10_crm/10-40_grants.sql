@@ -221,6 +221,10 @@ grant execute on function crm.schedule_campaign(uuid, date, text) to authenticat
 grant execute on function crm.unschedule_campaign(uuid) to authenticated;
 grant execute on function crm.estimate_campaign_cost(uuid) to authenticated;
 grant execute on function crm.send_test_campaign_message(uuid) to authenticated;
+-- [crm] P4-05: approval workflow (same file, 10-29zn).
+grant execute on function crm.submit_campaign_for_approval(uuid) to authenticated;
+grant execute on function crm.approve_campaign(uuid) to authenticated;
+grant execute on function crm.reject_campaign(uuid, text) to authenticated;
 grant execute on function crm.format_custom_field(uuid, text, text, jsonb, text) to anon, authenticated;
 -- Used by the functions above, which run as the caller.
 grant execute on function crm.clean_custom_fields(jsonb) to anon, authenticated;

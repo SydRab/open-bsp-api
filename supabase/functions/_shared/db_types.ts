@@ -333,14 +333,14 @@ isOneToOne: false
                   ]
                 },"campaigns": {
                   Row: {
-                    "created_at": string,"id": string,"name": string,"organization_address": string,"organization_id": string,"scheduled_at": string | null,"segment_id": string,"status": string,"template_language": string,"template_name": string,"updated_at": string,"variable_mapping": NonNullable<Json>
+                    "approval_status": string,"approved_at": string | null,"approved_by": string | null,"created_at": string,"id": string,"name": string,"organization_address": string,"organization_id": string,"rejection_reason": string | null,"scheduled_at": string | null,"segment_id": string,"status": string,"template_language": string,"template_name": string,"updated_at": string,"variable_mapping": NonNullable<Json>
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id"?: string,"name": string,"organization_address": string,"organization_id": string,"scheduled_at"?: string | null,"segment_id": string,"status"?: string,"template_language": string,"template_name": string,"updated_at"?: string,"variable_mapping"?: NonNullable<Json>
+                    "approval_status"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: string,"name": string,"organization_address": string,"organization_id": string,"rejection_reason"?: string | null,"scheduled_at"?: string | null,"segment_id": string,"status"?: string,"template_language": string,"template_name": string,"updated_at"?: string,"variable_mapping"?: NonNullable<Json>
                   }
                   Update: {
-                    "created_at"?: string,"id"?: string,"name"?: string,"organization_address"?: string,"organization_id"?: string,"scheduled_at"?: string | null,"segment_id"?: string,"status"?: string,"template_language"?: string,"template_name"?: string,"updated_at"?: string,"variable_mapping"?: NonNullable<Json>
+                    "approval_status"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: string,"name"?: string,"organization_address"?: string,"organization_id"?: string,"rejection_reason"?: string | null,"scheduled_at"?: string | null,"segment_id"?: string,"status"?: string,"template_language"?: string,"template_name"?: string,"updated_at"?: string,"variable_mapping"?: NonNullable<Json>
                   }
                   Relationships: [
                     {
@@ -1501,6 +1501,9 @@ isOneToOne: false
 "apply_pack":
 { Args: { "p_organization_id": string,"p_pack_key": string,"p_version": number }; Returns: undefined
                            },
+"approve_campaign":
+{ Args: { "p_campaign_id": string }; Returns: undefined
+                           },
 "archive_custom_field":
 { Args: { "p_archived"?: boolean,"p_field_id": string }; Returns: undefined
                            },
@@ -1896,6 +1899,9 @@ isOneToOne: false
 "refresh_segment":
 { Args: { "p_segment_id": string }; Returns: undefined
                            },
+"reject_campaign":
+{ Args: { "p_campaign_id": string,"p_reason": string }; Returns: undefined
+                           },
 "rename_tag":
 { Args: { "p_name": string,"p_tag_id": string }; Returns: undefined
                            },
@@ -2090,6 +2096,9 @@ isOneToOne: false
                            },
 "setting_target":
 { Args: { "p_key": string,"p_organization_id": string,"p_scope": string,"p_target": string }; Returns: Record<string, unknown>
+                           },
+"submit_campaign_for_approval":
+{ Args: { "p_campaign_id": string }; Returns: undefined
                            },
 "suspend_organization":
 { Args: { "p_organization_id": string,"p_reason"?: string }; Returns: undefined
@@ -2528,7 +2537,27 @@ isOneToOne: false
           }
         },"storage": {
           Tables: {
-            "buckets": {
+            "bucket_lifecycle_states": {
+                  Row: {
+                    "bucket_id": string,"claim_id": string | null,"claim_until": string | null,"continuation": Json | null,"failure_count": number,"generation": string | null,"last_completed_at": string | null,"last_error": Json | null,"last_result": Json | null,"last_started_at": string | null,"last_success_at": string | null,"next_run_at": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bucket_id": string,"claim_id"?: string | null,"claim_until"?: string | null,"continuation"?: Json | null,"failure_count"?: number,"generation"?: string | null,"last_completed_at"?: string | null,"last_error"?: Json | null,"last_result"?: Json | null,"last_started_at"?: string | null,"last_success_at"?: string | null,"next_run_at"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "bucket_id"?: string,"claim_id"?: string | null,"claim_until"?: string | null,"continuation"?: Json | null,"failure_count"?: number,"generation"?: string | null,"last_completed_at"?: string | null,"last_error"?: Json | null,"last_result"?: Json | null,"last_started_at"?: string | null,"last_success_at"?: string | null,"next_run_at"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "bucket_lifecycle_states_bucket_id_fkey"
+      columns: ["bucket_id"]
+isOneToOne: true
+      referencedRelation: "buckets"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"buckets": {
                   Row: {
                     "allowed_mime_types": (string)[] | null,"avif_autodetection": boolean | null,"created_at": string | null,"file_size_limit": number | null,"id": string,"lifecycle_configuration": Json | null,"lifecycle_configuration_generation": string | null,"name": string,"owner": string | null,"owner_id": string | null,"public": boolean | null,"type": Database["storage"]['Enums']["buckettype"],"updated_at": string | null,"versioning_status": string
                   }
@@ -2615,6 +2644,20 @@ isOneToOne: false
       referencedRelation: "iceberg_namespaces"
       referencedColumns: ["id"]
     }
+                  ]
+                },"lifecycle_abandoned_artifacts": {
+                  Row: {
+                    "attempted_at": string,"bucket_id": string,"key": string,"name": string,"version": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempted_at"?: string,"bucket_id": string,"key": string,"name": string,"version"?: string | null
+                  }
+                  Update: {
+                    "attempted_at"?: string,"bucket_id"?: string,"key"?: string,"name"?: string,"version"?: string | null
+                  }
+                  Relationships: [
+                    
                   ]
                 },"migrations": {
                   Row: {
@@ -2731,6 +2774,11 @@ isOneToOne: false
 "can_insert_object":
 { Args: { "bucketid": string,"metadata": Json,"name": string,"owner": string }; Returns: undefined
                            },
+"delete_lifecycle_objects":
+{ Args: { "object_ids": (string)[] }; Returns: {
+              "id": string,"is_delete_marker": boolean,"metadata": Json
+            }[]
+                           },
 "extension":
 { Args: { "name": string }; Returns: string
                            },
@@ -2760,6 +2808,9 @@ isOneToOne: false
                            },
 "operation":
 { Args: Record<PropertyKey, never>; Returns: string
+                           },
+"reconcile_lifecycle_state":
+{ Args: { "policy_changed": boolean,"target_bucket_id": string }; Returns: undefined
                            },
 "search":
 { Args: { "bucketname": string,"delete_markers"?: string,"levels"?: number,"limits"?: number,"noncurrent_versions"?: string,"offsets"?: number,"prefix": string,"search"?: string,"sortcolumn"?: string,"sortorder"?: string }; Returns: {

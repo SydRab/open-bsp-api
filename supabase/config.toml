@@ -6,6 +6,9 @@ project_id = "open-bsp-api"
 [api]
 schemas = ["public", "storage", "billing", "crm"]
 
+[experimental.webhooks]
+enabled = true
+
 # Auth. site_url is the frontend origin; it + the OAuth authorization path form
 # the consent UI URL the native OAuth server redirects to. In prod, Site URL is
 # set in the dashboard (Authentication > URL Configuration).

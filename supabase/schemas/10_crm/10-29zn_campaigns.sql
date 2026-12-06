@@ -1,10 +1,11 @@
 -- [crm] P4-04: campaign builder. A campaign ties a WhatsApp template (P2-04,
 -- crm.templates) to a segment (P4-03, crm.segments) and a variable mapping
 -- (which contact field, or a fixed literal, fills each {{n}} placeholder).
--- P4-06 (the fan-out send engine) does not exist yet, and P4-05 (the
--- approval workflow) sits between building and sending -- so a campaign
--- here only ever reaches 'draft' or 'scheduled'. Nothing in this file ever
--- sends to a campaign's real audience; the only real WhatsApp send is
+-- P4-05 (below, "Approval workflow") gates scheduling on an explicit
+-- approval. P4-06 (the fan-out send engine) still does not exist, so a
+-- campaign here only ever reaches 'draft' or 'scheduled'. Nothing in this
+-- file ever sends to a campaign's real audience; the only real WhatsApp
+-- send is
 -- crm.send_test_campaign_message, a single message to the calling member's
 -- OWN connected number (crm.member_roles.whatsapp_address, the self-service
 -- field P3-07d built), through the exact same insert-into-messages path
@@ -42,6 +43,19 @@ create table crm.campaigns (
   -- schedule_campaign/cleared only by unschedule_campaign, never a plain
   -- update, so "scheduled" always means "has a real scheduled_at."
   scheduled_at timestamp with time zone,
+  -- [crm] P4-05: approval workflow. 'draft' (not submitted) ->
+  -- crm.submit_campaign_for_approval -> 'pending' -> crm.approve_campaign/
+  -- reject_campaign -> 'approved'/'rejected'. crm.schedule_campaign refuses
+  -- unless this is 'approved'; crm.update_campaign resets it back to
+  -- 'draft' on every edit, so a reviewer is never shown content that
+  -- quietly changed after they looked at it.
+  approval_status text default 'draft'::text not null,
+  -- Who made the decision, whichever way it went -- also set (alongside
+  -- rejection_reason) when approval_status is 'rejected', not only
+  -- 'approved'; one column for "who decided," not two near-duplicates.
+  approved_by uuid,
+  approved_at timestamp with time zone,
+  rejection_reason text,
   created_at timestamp with time zone default now() not null,
   updated_at timestamp with time zone default now() not null
 );
@@ -63,6 +77,14 @@ foreign key (segment_id) references crm.segments(id);
 alter table only crm.campaigns
 add constraint campaigns_status_check
 check (status in ('draft', 'scheduled'));
+
+alter table only crm.campaigns
+add constraint campaigns_approval_status_check
+check (approval_status in ('draft', 'pending', 'approved', 'rejected'));
+
+alter table only crm.campaigns
+add constraint campaigns_approved_by_fkey
+foreign key (approved_by) references public.agents(id);
 
 alter table only crm.campaigns
 add constraint campaigns_name_check
@@ -262,8 +284,14 @@ begin
 
   perform crm._validate_campaign_variable_mapping(v_campaign.organization_id, v_components, p_variable_mapping);
 
+  -- [crm] P4-05: an edit invalidates whatever review state the campaign
+  -- was in -- a reviewer should never approve/reject content that then
+  -- silently changes underneath them. Un-schedules too (scheduling itself
+  -- requires 'approved', so losing approval must also drop the schedule).
   update crm.campaigns
-  set name = trim(p_name), segment_id = p_segment_id, variable_mapping = p_variable_mapping
+  set name = trim(p_name), segment_id = p_segment_id, variable_mapping = p_variable_mapping,
+    approval_status = 'draft', approved_by = null, approved_at = null, rejection_reason = null,
+    status = 'draft', scheduled_at = null
   where id = p_campaign_id;
 
   perform crm.write_audit(
@@ -324,6 +352,12 @@ begin
 
   perform crm.require_permission(v_organization_id, 'broadcasts.create');
 
+  -- [crm] P4-05: scheduling is the last step before a real send could ever
+  -- fire (once P4-06 exists) -- never allowed on unreviewed content.
+  if (select approval_status from crm.campaigns where id = p_campaign_id) <> 'approved' then
+    raise exception 'a campaign must be approved before it can be scheduled' using errcode = '22023';
+  end if;
+
   select coalesce(timezone, 'Asia/Kolkata') into v_tz
   from crm.organization_profiles where organization_id = v_organization_id;
 
@@ -365,6 +399,120 @@ begin
 
   perform crm.write_audit(
     v_organization_id, 'campaign.unscheduled', 'campaign', p_campaign_id::text, '{}'::jsonb
+  );
+end;
+$$;
+
+-- Approval workflow (P4-05) --------------------------------------------------------------------
+
+-- "Marketing drafts -> approver sends" (CLAUDE.md/ROADMAP P4-05): every
+-- campaign needs an explicit approval before it can be scheduled, with no
+-- role-based bypass -- the same zero-exception shape every other
+-- compliance gate in this app already uses (opt-in, quiet hours,
+-- frequency cap). "Pack-defined risky content always needs approval" is
+-- therefore vacuously true -- there is no path that skips this for
+-- anyone, risky or not. A template's own category ('MARKETING' vs
+-- 'UTILITY') is the risk signal the UI surfaces as a badge; it changes no
+-- code path here, only the label.
+create function crm.submit_campaign_for_approval(p_campaign_id uuid) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_organization_id uuid;
+begin
+  select organization_id into v_organization_id from crm.campaigns where id = p_campaign_id;
+  if v_organization_id is null then
+    raise exception 'campaign not found' using errcode = 'P0002';
+  end if;
+
+  perform crm.require_permission(v_organization_id, 'broadcasts.create');
+
+  update crm.campaigns
+  set approval_status = 'pending', approved_by = null, approved_at = null, rejection_reason = null
+  where id = p_campaign_id;
+
+  perform crm.write_audit(
+    v_organization_id, 'campaign.submitted_for_approval', 'campaign', p_campaign_id::text, '{}'::jsonb
+  );
+end;
+$$;
+
+-- Gated `broadcasts.approve` -- distinct from `broadcasts.create` (the
+-- preset catalog has granted the `marketing` role the latter but never
+-- the former since P1-02, so a marketing-role creator cannot approve
+-- their own campaigns by default; only owner/admin can, out of the box).
+create function crm.approve_campaign(p_campaign_id uuid) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_campaign crm.campaigns;
+  v_user_id uuid := auth.uid();
+  v_agent_id uuid;
+begin
+  select * into v_campaign from crm.campaigns where id = p_campaign_id;
+  if not found then
+    raise exception 'campaign not found' using errcode = 'P0002';
+  end if;
+
+  perform crm.require_permission(v_campaign.organization_id, 'broadcasts.approve');
+
+  if v_campaign.approval_status <> 'pending' then
+    raise exception 'only a campaign pending approval can be approved' using errcode = '22023';
+  end if;
+
+  select a.id into v_agent_id from public.agents a
+  where a.organization_id = v_campaign.organization_id and a.user_id = v_user_id;
+
+  update crm.campaigns
+  set approval_status = 'approved', approved_by = v_agent_id, approved_at = now(), rejection_reason = null
+  where id = p_campaign_id;
+
+  perform crm.write_audit(
+    v_campaign.organization_id, 'campaign.approved', 'campaign', p_campaign_id::text, '{}'::jsonb
+  );
+end;
+$$;
+
+create function crm.reject_campaign(p_campaign_id uuid, p_reason text) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_campaign crm.campaigns;
+  v_user_id uuid := auth.uid();
+  v_agent_id uuid;
+begin
+  select * into v_campaign from crm.campaigns where id = p_campaign_id;
+  if not found then
+    raise exception 'campaign not found' using errcode = 'P0002';
+  end if;
+
+  perform crm.require_permission(v_campaign.organization_id, 'broadcasts.approve');
+
+  if v_campaign.approval_status <> 'pending' then
+    raise exception 'only a campaign pending approval can be rejected' using errcode = '22023';
+  end if;
+
+  if length(trim(coalesce(p_reason, ''))) = 0 then
+    raise exception 'a reason is required to reject a campaign' using errcode = '22023';
+  end if;
+
+  select a.id into v_agent_id from public.agents a
+  where a.organization_id = v_campaign.organization_id and a.user_id = v_user_id;
+
+  update crm.campaigns
+  set approval_status = 'rejected', approved_by = v_agent_id, approved_at = now(),
+    rejection_reason = trim(p_reason)
+  where id = p_campaign_id;
+
+  perform crm.write_audit(
+    v_campaign.organization_id, 'campaign.rejected', 'campaign', p_campaign_id::text,
+    jsonb_build_object('reason', trim(p_reason))
   );
 end;
 $$;
