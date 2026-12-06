@@ -270,6 +270,14 @@ begin
 
   perform crm.require_permission(v_campaign.organization_id, 'broadcasts.create');
 
+  -- [crm] P4-06: once the send engine has snapshotted a campaign's
+  -- audience (status moved past 'scheduled'), its content is locked in --
+  -- there is no sensible "edit" left once recipients may already have
+  -- been attempted. Edit the un-launched copy, or build a new campaign.
+  if v_campaign.status not in ('draft', 'scheduled') then
+    raise exception 'a % campaign cannot be edited', v_campaign.status using errcode = '22023';
+  end if;
+
   select organization_id into v_segment_org from crm.segments where id = p_segment_id;
   if v_segment_org is distinct from v_campaign.organization_id then
     raise exception 'segment not found' using errcode = 'P0002';
@@ -308,13 +316,23 @@ set search_path to ''
 as $$
 declare
   v_organization_id uuid;
+  v_status text;
 begin
-  select organization_id into v_organization_id from crm.campaigns where id = p_campaign_id;
+  select organization_id, status into v_organization_id, v_status
+  from crm.campaigns where id = p_campaign_id;
   if v_organization_id is null then
     raise exception 'campaign not found' using errcode = 'P0002';
   end if;
 
   perform crm.require_permission(v_organization_id, 'broadcasts.create');
+
+  -- [crm] P4-06: a sending/paused campaign already has real messages in
+  -- flight -- cancel_campaign first (it withdraws what it still can and
+  -- leaves an audit trail); deleting outright would just make its
+  -- remaining queued recipients vanish with no record of why.
+  if v_status in ('sending', 'paused') then
+    raise exception 'cancel a % campaign before deleting it', v_status using errcode = '22023';
+  end if;
 
   delete from crm.campaigns where id = p_campaign_id;
 

@@ -331,11 +331,37 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"campaigns": {
+                },"campaign_recipients": {
                   Row: {
-                    "approval_status": string,"approved_at": string | null,"approved_by": string | null,"created_at": string,"id": string,"name": string,"organization_address": string,"organization_id": string,"rejection_reason": string | null,"scheduled_at": string | null,"segment_id": string,"status": string,"template_language": string,"template_name": string,"updated_at": string,"variable_mapping": NonNullable<Json>
+                    "campaign_id": string,"contact_id": string,"created_at": string,"id": string,"message_id": string | null,"organization_id": string,"skip_reason": string | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"contact_id": string,"created_at"?: string,"id"?: string,"message_id"?: string | null,"organization_id": string,"skip_reason"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"contact_id"?: string,"created_at"?: string,"id"?: string,"message_id"?: string | null,"organization_id"?: string,"skip_reason"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "campaign_recipients_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "campaign_recipients_contact_id_fkey"
+      columns: ["organization_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["organization_id","id"]
+    }
+                  ]
+                },"campaigns": {
+                  Row: {
+                    "approval_status": string,"approved_at": string | null,"approved_by": string | null,"created_at": string,"id": string,"name": string,"organization_address": string,"organization_id": string,"rejection_reason": string | null,"scheduled_at": string | null,"segment_id": string,"status": string,"template_language": string,"template_name": string,"updated_at": string,"variable_mapping": NonNullable<Json>,"_fan_out_campaign_batch": undefined | null
+                  }
+                  ComputedFields: "_fan_out_campaign_batch"
                   Insert: {
                     "approval_status"?: string,"approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string,"id"?: string,"name": string,"organization_address": string,"organization_id": string,"rejection_reason"?: string | null,"scheduled_at"?: string | null,"segment_id": string,"status"?: string,"template_language": string,"template_name": string,"updated_at"?: string,"variable_mapping"?: NonNullable<Json>
                   }
@@ -1386,6 +1412,12 @@ isOneToOne: false
             "_advance_to_trial_booked_stage":
 { Args: { "p_lead_id": string,"p_organization_id": string }; Returns: undefined
                            },
+"_attempt_campaign_recipient":
+{ Args: { "p_body_n": number,"p_campaign": Omit<Database["crm"]['Tables']["campaigns"]['Row'], Database["crm"]['Tables']["campaigns"]['ComputedFields']>,"p_contact": Omit<Database["crm"]['Tables']["contacts"]['Row'], Database["crm"]['Tables']["contacts"]['ComputedFields']>,"p_header_n": number }; Returns: undefined
+                           },
+"_campaign_hitting_marketing_limit":
+{ Args: { "p_campaign_id": string }; Returns: boolean
+                           },
 "_create_notification":
 { Args: { "p_agent_id": string,"p_body": string,"p_kind": string,"p_lead_id"?: string,"p_organization_id": string,"p_title": string }; Returns: undefined
                            },
@@ -1397,6 +1429,9 @@ isOneToOne: false
                            },
 "_ensure_lead":
 { Args: { "p_contact_id": string,"p_organization_id": string,"p_source": string }; Returns: string
+                           },
+"_fan_out_campaign_batch":
+{ Args: { "p_campaign": Omit<Database["crm"]['Tables']["campaigns"]['Row'], Database["crm"]['Tables']["campaigns"]['ComputedFields']> }; Returns: undefined
                            },
 "_filter_contact_rows":
 { Args: { "p_conditions": Json,"p_organization_id": string }; Returns: {
@@ -1454,6 +1489,12 @@ isOneToOne: false
                            },
 "_render_campaign_component_params":
 { Args: { "p_component": string,"p_count": number,"p_example_values": (string)[],"p_variable_mapping": Json }; Returns: Json
+                           },
+"_render_campaign_recipient_params":
+{ Args: { "p_component": string,"p_contact": Omit<Database["crm"]['Tables']["contacts"]['Row'], Database["crm"]['Tables']["contacts"]['ComputedFields']>,"p_count": number,"p_variable_mapping": Json }; Returns: Json
+                           },
+"_resolve_contact_whatsapp_address":
+{ Args: { "p_contact_id": string,"p_organization_id": string }; Returns: string
                            },
 "_score_and_complete_qualification":
 { Args: { "p_contact_id": string,"p_lead_id": string,"p_organization_id": string }; Returns: undefined
@@ -1556,6 +1597,9 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"cancel_campaign":
+{ Args: { "p_campaign_id": string }; Returns: undefined
+                           },
 "cancel_organization_deletion":
 { Args: { "p_organization_id": string }; Returns: undefined
                            },
@@ -1693,6 +1737,11 @@ isOneToOne: false
               "audience_count": number,"currency": string,"estimated_total": number,"opted_in_count": number,"rate": number
             }[]
                            },
+"estimate_campaign_tier_headroom":
+{ Args: { "p_campaign_id": string }; Returns: {
+              "audience_count": number,"messaging_limit_tier": string,"tier_cap": number
+            }[]
+                           },
 "export_contacts":
 { Args: { "p_from"?: string,"p_organization_id": string,"p_to"?: string }; Returns: {
               "address": string,"consent_status": string,"contact_id": string,"created_at": string,"deal_value": number,"display_name": string,"lead_stage": string,"lead_status": string,"service": Database["public"]['Enums']["service"],"tags": string
@@ -1734,6 +1783,11 @@ isOneToOne: false
 "get_audit_log":
 { Args: { "p_actor"?: string,"p_area"?: string,"p_before_id"?: number,"p_from"?: string,"p_limit"?: number,"p_organization_id": string,"p_to"?: string }; Returns: {
               "action": string,"actor_agent_id": string,"actor_name": string,"actor_type": string,"created_at": string,"details": Json,"id": number,"target_id": string,"target_name": string,"target_type": string
+            }[]
+                           },
+"get_campaign_progress":
+{ Args: { "p_campaign_id": string }; Returns: {
+              "delivered": number,"failed": number,"pending": number,"queued": number,"read": number,"sent": number,"skipped": number,"total": number
             }[]
                            },
 "get_consent_status":
@@ -1835,6 +1889,11 @@ isOneToOne: false
 "is_platform_admin":
 { Args: { "p_user_id"?: string }; Returns: boolean
                            },
+"list_campaign_dead_letters":
+{ Args: { "p_campaign_id": string }; Returns: {
+              "contact_id": string,"display_name": string,"error_category": string,"skip_reason": string,"status": string
+            }[]
+                           },
 "list_platform_admins":
 { Args: Record<PropertyKey, never>; Returns: {
               "email": string,"granted_at": string,"granted_by": string,"granted_by_email": string,"user_id": string
@@ -1875,6 +1934,9 @@ isOneToOne: false
 { Args: { "p_definition": Json }; Returns: {
               "item_key": string,"kind": string,"sort_order": number,"value": Json
             }[]
+                           },
+"pause_campaign":
+{ Args: { "p_campaign_id": string }; Returns: undefined
                            },
 "preview_segment_count":
 { Args: { "p_criteria"?: Json,"p_organization_id": string }; Returns: {
@@ -1970,6 +2032,9 @@ isOneToOne: false
 { Args: { "p_agent_id"?: string,"p_key": string,"p_organization_id": string }; Returns: {
               "source": string,"team_conflict": boolean,"value": Json
             }[]
+                           },
+"resume_campaign":
+{ Args: { "p_campaign_id": string }; Returns: undefined
                            },
 "revoke_invitation":
 { Args: { "p_invitation_id": string }; Returns: undefined
@@ -2102,6 +2167,9 @@ isOneToOne: false
                            },
 "suspend_organization":
 { Args: { "p_organization_id": string,"p_reason"?: string }; Returns: undefined
+                           },
+"sweep_campaign_fan_out":
+{ Args: Record<PropertyKey, never>; Returns: undefined
                            },
 "sweep_lead_reassignment":
 { Args: Record<PropertyKey, never>; Returns: undefined

@@ -348,6 +348,17 @@ create policy "members can read their orgs campaigns"
 on crm.campaigns for select to authenticated, anon
 using (organization_id in (select public.get_authorized_orgs('member')));
 
+-- [crm] P4-06: the send engine's audience snapshot + idempotency ledger.
+-- Same bar as campaigns itself -- writes only ever happen inside the
+-- security-definer sweep/action functions (10-29zo), reading which
+-- contacts a campaign reached (and why one was skipped) is a broader "any
+-- org member" read, not gated behind broadcasts.create specifically.
+alter table crm.campaign_recipients enable row level security;
+
+create policy "members can read their orgs campaign recipients"
+on crm.campaign_recipients for select to authenticated, anon
+using (organization_id in (select public.get_authorized_orgs('member')));
+
 -- Assignments (P2-09c) ------------------------------------------------------------
 
 alter table crm.conversation_assignments enable row level security;

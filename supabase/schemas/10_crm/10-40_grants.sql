@@ -225,6 +225,19 @@ grant execute on function crm.send_test_campaign_message(uuid) to authenticated;
 grant execute on function crm.submit_campaign_for_approval(uuid) to authenticated;
 grant execute on function crm.approve_campaign(uuid) to authenticated;
 grant execute on function crm.reject_campaign(uuid, text) to authenticated;
+-- [crm] P4-06: the send engine (10-29zo). crm.sweep_campaign_fan_out and
+-- everything it calls (_resolve_contact_whatsapp_address/
+-- _render_campaign_recipient_params/_attempt_campaign_recipient/
+-- _campaign_hitting_marketing_limit/_fan_out_campaign_batch) is cron-only,
+-- same "no grant needed beyond the blanket service_role baseline" shape as
+-- every other sweep function. Pause/resume/cancel and the two read
+-- functions are member-callable.
+grant execute on function crm.pause_campaign(uuid) to authenticated;
+grant execute on function crm.resume_campaign(uuid) to authenticated;
+grant execute on function crm.cancel_campaign(uuid) to authenticated;
+grant execute on function crm.get_campaign_progress(uuid) to authenticated;
+grant execute on function crm.estimate_campaign_tier_headroom(uuid) to authenticated;
+grant execute on function crm.list_campaign_dead_letters(uuid) to authenticated;
 grant execute on function crm.format_custom_field(uuid, text, text, jsonb, text) to anon, authenticated;
 -- Used by the functions above, which run as the caller.
 grant execute on function crm.clean_custom_fields(jsonb) to anon, authenticated;
