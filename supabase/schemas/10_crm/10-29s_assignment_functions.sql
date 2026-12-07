@@ -1,7 +1,11 @@
 -- [crm] P3-05: assignment engine functions.
 --
--- Rule CRUD is gated on 'organization.manage', the same bar every other
--- lead catalog uses. Claiming/reassigning/unassigning a lead is gated on
+-- Team/rule CRUD (including weight, manager and availability -- P3-05b) is
+-- gated on 'teams.manage', a narrow permission held by Owner, Admin and the
+-- Sales Manager preset role only -- deliberately not 'members.manage' or
+-- 'organization.manage', so a Sales Manager can run their own team without
+-- being able to invite/remove members, change roles, or touch org-wide
+-- settings. Claiming/reassigning/unassigning a lead is gated on
 -- 'deals.edit', the same bar every other lead-working function has used
 -- since P3-02 -- this is also the FIRST time anything writes an audit
 -- entry for an assignment: crm.conversation_assignments (P2-09c) writes
@@ -17,7 +21,7 @@
 -- only a PostgREST-routed request sets, which pg_cron's direct SQL
 -- execution never does.
 
--- Team member weight (members.manage, the same gate crm.set_team_member --
+-- Team member weight (teams.manage, the same gate crm.set_team_member --
 -- 10-15_settings.sql -- already uses for team membership itself) --------------------------
 
 create function crm.set_team_member_weight(
@@ -37,7 +41,7 @@ begin
     raise exception 'team not found' using errcode = '22023';
   end if;
 
-  perform crm.require_permission(v_org, 'members.manage');
+  perform crm.require_permission(v_org, 'teams.manage');
 
   if p_weight < 1 then
     raise exception 'weight must be at least 1' using errcode = '22023';
@@ -52,7 +56,129 @@ begin
 end;
 $$;
 
--- Rule CRUD (organization.manage) ----------------------------------------------------------
+-- Team manager (teams.manage) ----------------------------------------------------------
+
+-- A label, not a permission grant: this does not change the agent's role
+-- or lead_scope. crm._lead_escalation_managers (10-29u, P3-06) includes it
+-- alongside its existing permission-based lookup. p_agent_id null clears
+-- it. The agent must already be a team member -- no implicit side effects
+-- on membership.
+create function crm.set_team_manager(p_team_id uuid, p_agent_id uuid) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_org uuid;
+begin
+  select organization_id into v_org from crm.teams where id = p_team_id;
+  if v_org is null then
+    raise exception 'team not found' using errcode = '22023';
+  end if;
+
+  perform crm.require_permission(v_org, 'teams.manage');
+
+  if p_agent_id is not null and not exists (
+    select 1 from crm.team_members where team_id = p_team_id and agent_id = p_agent_id
+  ) then
+    raise exception 'agent must be a team member first' using errcode = '22023';
+  end if;
+
+  update crm.teams set manager_agent_id = p_agent_id where id = p_team_id;
+end;
+$$;
+
+-- Team member availability (teams.manage, or self) --------------------------------------
+
+-- A rep can mark themselves unavailable without 'teams.manage'; anyone
+-- else needs it. crm._pick_assignee (below) skips unavailable members.
+create function crm.set_team_member_availability(
+  p_team_id uuid,
+  p_agent_id uuid,
+  p_available boolean
+) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_org uuid;
+  v_caller uuid;
+begin
+  select organization_id into v_org from crm.teams where id = p_team_id;
+  if v_org is null then
+    raise exception 'team not found' using errcode = '22023';
+  end if;
+
+  v_caller := (crm.caller_agent(v_org)).id;
+  if v_caller is distinct from p_agent_id then
+    perform crm.require_permission(v_org, 'teams.manage');
+  end if;
+
+  update crm.team_members set is_available = p_available
+  where team_id = p_team_id and agent_id = p_agent_id;
+
+  if not found then
+    raise exception 'member not found on this team' using errcode = '22023';
+  end if;
+end;
+$$;
+
+-- Default team bootstrap (unchecked internals; public wrapper is teams.manage) -----------
+
+-- Guarantees an org has at least one team by the time its first lead
+-- qualifies, so a small institute works with zero setup (P3-05b).
+-- Idempotent: a no-op once any team exists. Deliberately filters by role
+-- key, not permission, so Owner/Admin (who hold every permission) aren't
+-- auto-enrolled into round robin just for existing -- "all reps" means
+-- the Sales Rep/Sales Manager roles. manager_agent_id is left null: who
+-- manages the team stays an explicit admin action, never guessed.
+create function crm._ensure_default_team(p_organization_id uuid) returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_team uuid;
+begin
+  select id into v_team from crm.teams where organization_id = p_organization_id
+  order by created_at limit 1;
+
+  if v_team is not null then
+    return v_team;
+  end if;
+
+  insert into crm.teams (organization_id, name)
+  values (p_organization_id, 'Sales')
+  returning id into v_team;
+
+  insert into crm.team_members (team_id, organization_id, agent_id)
+  select v_team, p_organization_id, a.id
+  from public.agents a
+  join crm.member_roles mr on mr.agent_id = a.id and mr.organization_id = p_organization_id
+  join crm.roles r on r.id = mr.role_id
+  where a.organization_id = p_organization_id and a.deleted_at is null and a.user_id is not null
+    and r.key in ('sales_rep', 'sales_manager')
+  on conflict do nothing;
+
+  return v_team;
+end;
+$$;
+
+-- Frontend-callable wrapper, for the Teams page to call on first load so
+-- it's never empty even before any lead has qualified.
+create function crm.ensure_default_team(p_organization_id uuid) returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+begin
+  perform crm.require_permission(p_organization_id, 'teams.manage');
+  return crm._ensure_default_team(p_organization_id);
+end;
+$$;
+
+-- Rule CRUD (teams.manage) ----------------------------------------------------------
 
 create function crm.set_assignment_rule(
   p_organization_id uuid,
@@ -69,7 +195,7 @@ as $$
 declare
   v_id uuid;
 begin
-  perform crm.require_permission(p_organization_id, 'organization.manage');
+  perform crm.require_permission(p_organization_id, 'teams.manage');
 
   if not exists (
     select 1 from crm.teams where id = p_team_id and organization_id = p_organization_id
@@ -114,7 +240,7 @@ begin
     raise exception 'rule not found' using errcode = '22023';
   end if;
 
-  perform crm.require_permission(v_org, 'organization.manage');
+  perform crm.require_permission(v_org, 'teams.manage');
 
   if not exists (select 1 from crm.teams where id = p_team_id and organization_id = v_org) then
     raise exception 'team not found' using errcode = '22023';
@@ -135,7 +261,7 @@ as $$
 begin
   perform crm.require_permission(
     (select organization_id from crm.assignment_rules where id = p_id),
-    'organization.manage'
+    'teams.manage'
   );
 
   delete from crm.assignment_rules where id = p_id;
@@ -172,8 +298,9 @@ as $$
 $$;
 
 -- Weighted round robin within a team: the member with the lowest (open
--- leads currently held / weight) ratio, excluding anyone off-hours or at
--- the org's capacity cap. Null if the whole pool is ineligible --
+-- leads currently held / weight) ratio, excluding anyone off-hours,
+-- marked unavailable (P3-05b), or at the org's capacity cap. Null if the
+-- whole pool is ineligible --
 -- confirmed with the user: leave the lead unassigned rather than widen
 -- the search past the matched team.
 create function crm._pick_assignee(
@@ -224,6 +351,7 @@ begin
   from crm.team_members tm
   join public.agents a on a.id = tm.agent_id and a.deleted_at is null
   where tm.organization_id = p_organization_id and tm.team_id = p_team_id
+    and tm.is_available
     and (
       v_cap is null
       or (
@@ -245,9 +373,9 @@ $$;
 
 -- Routes and assigns a qualified lead, if nothing has already. Called
 -- from crm.z_assign_on_qualified (opt-in auto-assign) and crm.
--- sweep_lead_reassignment (timeout). A no-op for anything not currently
--- 'qualified' -- a lead that converted, dropped, or reopened mid-flow is
--- left alone.
+-- sweep_lead_reassignment (timeout, and -- P3-05b -- never-assigned
+-- retry). A no-op for anything not currently 'qualified' -- a lead that
+-- converted, dropped, or reopened mid-flow is left alone.
 create function crm._ensure_assignment(
   p_organization_id uuid,
   p_lead_id uuid
@@ -266,7 +394,21 @@ begin
     return;
   end if;
 
+  -- P3-05b: guarantee a team exists (no-op once any does) so a small
+  -- institute that never opened the Teams page still gets assignment.
+  perform crm._ensure_default_team(p_organization_id);
+
   v_team := crm._match_assignment_rule(p_organization_id, p_lead_id);
+
+  -- P3-05b: with no matching rule and no ambiguity (exactly one team in
+  -- the org), use it. Still no guessing across multiple teams -- that
+  -- stays unassigned for manual pickup, per the original design.
+  if v_team is null then
+    select t.id into v_team from crm.teams t
+    where t.organization_id = p_organization_id
+      and (select count(*) from crm.teams t2 where t2.organization_id = p_organization_id) = 1;
+  end if;
+
   if v_team is null then
     return;
   end if;
@@ -378,7 +520,7 @@ begin
 end;
 $$;
 
--- Auto-reassign on timeout (pg_cron) ----------------------------------------------------------
+-- Auto-reassign on timeout, and retry never-assigned leads (pg_cron) ----------------------------
 
 -- "The rep took action," confirmed with the user: a lead.stage_changed/
 -- quality_changed/status_changed audit entry (not lead.created or lead.
@@ -434,6 +576,18 @@ begin
     if not v_has_activity then
       perform crm._ensure_assignment(v_lead.organization_id, v_lead.id);
     end if;
+  end loop;
+
+  -- P3-05b: a lead that qualified while its team was outside working
+  -- hours (or at the capacity cap) got assigned_to left null by crm.
+  -- _ensure_assignment and, until this loop, was never revisited by
+  -- anything -- stuck unassigned forever even once the team came back
+  -- into hours. Retry every tick; _ensure_assignment is already a cheap
+  -- no-op if still ineligible.
+  for v_lead in
+    select * from crm.leads where assigned_to is null and status = 'qualified'
+  loop
+    perform crm._ensure_assignment(v_lead.organization_id, v_lead.id);
   end loop;
 end;
 $$;

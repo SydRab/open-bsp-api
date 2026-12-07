@@ -167,6 +167,13 @@ grant execute on function crm.delete_assignment_rule(uuid) to authenticated;
 grant execute on function crm.assign_lead(uuid, uuid) to authenticated;
 grant execute on function crm.unassign_lead(uuid) to authenticated;
 
+-- P3-05b: team manager/availability are member-callable; crm.
+-- _ensure_default_team is internal (called only from crm._ensure_
+-- assignment/crm.ensure_default_team), no grant.
+grant execute on function crm.set_team_manager(uuid, uuid) to authenticated;
+grant execute on function crm.set_team_member_availability(uuid, uuid, boolean) to authenticated;
+grant execute on function crm.ensure_default_team(uuid) to authenticated;
+
 -- Speed-to-lead (P3-06). The engine itself (crm.z_set_response_deadline,
 -- crm.z_record_first_response, crm.sweep_speed_to_lead_escalation and the
 -- internal functions they call) is trigger/system-only, no grant needed

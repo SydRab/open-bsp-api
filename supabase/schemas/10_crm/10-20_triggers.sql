@@ -139,6 +139,50 @@ on crm.member_roles
 for each row
 execute function crm.after_member_role_change();
 
+-- [crm] P3-05b: a rep hired next month shouldn't get zero leads until
+-- someone notices. Only when there's exactly one team (no ambiguity to
+-- guess across, same principle as crm._ensure_assignment's single-team
+-- fallback, 10-29s) and the member's role is specifically 'sales_rep' --
+-- not 'sales_manager': the default team already seeds whichever manager
+-- existed at bootstrap time (10-29s, crm._ensure_default_team), and a
+-- manager promoted later should be added to a team deliberately, not by
+-- this trigger. With more than one team, this is a no-op -- the Members
+-- page shows "No team" instead of guessing which one.
+create function crm.after_member_role_change_team() returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_role_key text;
+  v_team_id uuid;
+begin
+  select key into v_role_key from crm.roles where id = new.role_id;
+  if v_role_key is distinct from 'sales_rep' then
+    return null;
+  end if;
+
+  select t.id into v_team_id
+  from crm.teams t
+  where t.organization_id = new.organization_id
+    and (select count(*) from crm.teams t2 where t2.organization_id = new.organization_id) = 1;
+
+  if v_team_id is not null then
+    insert into crm.team_members (team_id, organization_id, agent_id)
+    values (v_team_id, new.organization_id, new.agent_id)
+    on conflict do nothing;
+  end if;
+
+  return null;
+end;
+$$;
+
+create trigger auto_join_default_team
+after insert or update of role_id
+on crm.member_roles
+for each row
+execute function crm.after_member_role_change_team();
+
 -- Profile validation the check constraints cannot express.
 create function crm.before_write_on_organization_profiles() returns trigger
 language plpgsql

@@ -370,7 +370,7 @@ select tests.as_user('rep@test.local');
 select throws_ok(
   format($$ select crm.create_team(%L, 'Rogue') $$, :'org'),
   '42501',
-  'permission members.manage required',
+  'permission teams.manage required',
   'a sales rep cannot create teams'
 );
 

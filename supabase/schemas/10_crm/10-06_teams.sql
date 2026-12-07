@@ -7,6 +7,10 @@ create table crm.teams (
   id uuid default gen_random_uuid() not null,
   organization_id uuid not null,
   name text not null,
+  -- [crm] P3-05b: who this team's leads/escalations point to. A label, not
+  -- a permission grant -- crm.set_team_manager (10-29s) requires the agent
+  -- to already be a team member, but doesn't touch their role or lead_scope.
+  manager_agent_id uuid,
   created_at timestamp with time zone default now() not null,
   updated_at timestamp with time zone default now() not null
 );
@@ -25,6 +29,11 @@ add constraint teams_organization_id_fkey
 foreign key (organization_id) references public.organizations(id) on delete cascade;
 
 alter table only crm.teams
+add constraint teams_manager_fkey
+foreign key (organization_id, manager_agent_id)
+references public.agents(organization_id, id) on delete set null;
+
+alter table only crm.teams
 add constraint teams_name_check
 check (length(trim(name)) between 1 and 60);
 
@@ -36,6 +45,10 @@ create table crm.team_members (
   -- (crm._pick_assignee, 10-29s) -- a weight of 2 gets roughly twice as
   -- many leads as a weight of 1. 1 for everyone is a plain round robin.
   weight int not null default 1,
+  -- [crm] P3-05b: a rep crm._pick_assignee skips while this is false (on
+  -- leave, out sick, etc). Defaults true so existing round robin behavior
+  -- is unchanged until someone is explicitly marked unavailable.
+  is_available boolean not null default true,
   created_at timestamp with time zone default now() not null
 );
 

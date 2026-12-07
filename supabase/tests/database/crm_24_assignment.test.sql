@@ -6,7 +6,7 @@
 begin;
 \ir _helpers.psql
 
-select plan(29);
+select plan(71);
 
 select tests.create_user('owner@test.local') as owner_user \gset
 select tests.create_user('viewer@test.local') as viewer_user \gset
@@ -282,6 +282,351 @@ select tests.create_org('other.owner@test.local', 'Other Academy') as other \gse
 select is_empty(
   format($$ select 1 from crm.assignment_rules where organization_id = %L $$, :'other'),
   'a second org has no assignment rules of its own'
+);
+
+-- P3-05b: Teams & Routing -- a fresh org, zero teams, starting from the
+-- exact 1-manager + 2-reps setup scenario -------------------------------------------------
+
+select tests.create_user('nova.owner@test.local') as nova_owner_user \gset
+select tests.create_user('nova.manager@test.local') as nova_manager_user \gset
+select tests.create_user('nova.rep1@test.local') as nova_rep1_user \gset
+select tests.create_user('nova.rep2@test.local') as nova_rep2_user \gset
+select tests.create_org('nova.owner@test.local', 'Nova Academy') as nova \gset
+select tests.add_member(:'nova', 'nova.manager@test.local', 'sales_manager') as nova_manager \gset
+select tests.add_member(:'nova', 'nova.rep1@test.local', 'sales_rep') as nova_rep1 \gset
+select tests.add_member(:'nova', 'nova.rep2@test.local', 'sales_rep') as nova_rep2 \gset
+
+-- Default team bootstrap -------------------------------------------------------------------
+
+select tests.as_postgres();
+select is(
+  (select count(*) from crm.teams where organization_id = :'nova'),
+  0::bigint,
+  'Nova Academy starts with zero teams'
+);
+
+select crm._ensure_default_team(:'nova') as nova_team \gset
+select is(
+  (select name from crm.teams where id = :'nova_team'),
+  'Sales',
+  'the bootstrap creates a team named Sales'
+);
+select is(
+  (select count(*) from crm.team_members where team_id = :'nova_team'),
+  3::bigint,
+  'the manager and both reps are added as members'
+);
+select is(
+  crm._ensure_default_team(:'nova'),
+  :'nova_team'::uuid,
+  'calling the bootstrap again is a no-op -- same team id'
+);
+select is(
+  (select count(*) from crm.teams where organization_id = :'nova'),
+  1::bigint,
+  '...still exactly one team, no duplicate'
+);
+
+-- Auto-join on a later sales_rep role grant, while there's still exactly one team ----------
+
+select tests.create_user('nova.rep3@test.local') as nova_rep3_user \gset
+select tests.add_member(:'nova', 'nova.rep3@test.local', 'viewer') as nova_rep3 \gset
+select is_empty(
+  format($$ select 1 from crm.team_members where team_id = %L and agent_id = %L $$, :'nova_team', :'nova_rep3'),
+  'a new viewer is not auto-joined to the default team'
+);
+
+select tests.as_user('nova.owner@test.local');
+select crm.set_member_role(:'nova_rep3', 'sales_rep');
+
+select tests.as_postgres();
+select isnt(
+  (select 1 from crm.team_members where team_id = :'nova_team' and agent_id = :'nova_rep3'),
+  null,
+  'granting sales_rep with exactly one team in the org auto-joins them to it'
+);
+
+select tests.create_user('nova.rep4@test.local') as nova_rep4_user \gset
+select tests.add_member(:'nova', 'nova.rep4@test.local', 'viewer') as nova_rep4 \gset
+select tests.as_user('nova.owner@test.local');
+select crm.set_member_role(:'nova_rep4', 'sales_manager');
+
+select tests.as_postgres();
+select is_empty(
+  format($$ select 1 from crm.team_members where team_id = %L and agent_id = %L $$, :'nova_team', :'nova_rep4'),
+  'granting sales_manager (not sales_rep) does not auto-join -- that stays a deliberate action'
+);
+
+-- Single-team fallback: zero assignment rules, one team, no ambiguity ---------------------
+
+insert into public.organizations_addresses (organization_id, service, address, status)
+values (:'nova', 'whatsapp', 'nova-phone', 'connected');
+insert into public.contacts_addresses (organization_id, organization_address, service, address, extra)
+values (:'nova', 'nova-phone', 'whatsapp', '919000000070', '{"name": "Nova Lead"}');
+select contact_id as nova_contact from crm.contact_addresses where organization_id = :'nova' and address = '919000000070' \gset
+select crm._ensure_lead(:'nova', :'nova_contact', 'organic') as nova_lead \gset
+update crm.leads set status = 'qualified' where id = :'nova_lead';
+select crm._ensure_assignment(:'nova', :'nova_lead');
+select isnt(
+  (select assigned_to from crm.leads where id = :'nova_lead'),
+  null,
+  'with zero assignment rules and exactly one team, the single-team fallback still assigns the lead'
+);
+
+-- Outside-hours bug fix: never-assigned leads are retried, not stuck forever --------------
+
+select lower(to_char(now() at time zone 'Asia/Kolkata', 'dy')) as nova_today \gset
+select to_char(now() at time zone 'Asia/Kolkata' + interval '2 hour', 'HH24:MI') as nova_out_start \gset
+select to_char(now() at time zone 'Asia/Kolkata' + interval '3 hour', 'HH24:MI') as nova_out_end \gset
+select to_char(now() at time zone 'Asia/Kolkata' - interval '1 hour', 'HH24:MI') as nova_in_start \gset
+select to_char(now() at time zone 'Asia/Kolkata' + interval '1 hour', 'HH24:MI') as nova_in_end \gset
+
+select tests.as_user('nova.owner@test.local');
+select crm.set_setting(
+  :'nova', 'assignment.working_hours',
+  format('{"days": ["%s"], "start": "%s", "end": "%s"}', :'nova_today', :'nova_out_start', :'nova_out_end')::jsonb,
+  'team', :'nova_team'
+);
+
+select tests.as_postgres();
+insert into public.contacts_addresses (organization_id, organization_address, service, address, extra)
+values (:'nova', 'nova-phone', 'whatsapp', '919000000072', '{"name": "Nova Hours Lead"}');
+select contact_id as nova_hours_contact from crm.contact_addresses where organization_id = :'nova' and address = '919000000072' \gset
+select crm._ensure_lead(:'nova', :'nova_hours_contact', 'organic') as nova_hours_lead \gset
+update crm.leads set status = 'qualified' where id = :'nova_hours_lead';
+select crm._ensure_assignment(:'nova', :'nova_hours_lead');
+select is(
+  (select assigned_to from crm.leads where id = :'nova_hours_lead'),
+  null,
+  'a lead that qualifies outside the single team''s working hours stays unassigned'
+);
+
+select crm.sweep_lead_reassignment();
+select is(
+  (select assigned_to from crm.leads where id = :'nova_hours_lead'),
+  null,
+  'the cron sweep retries it, but it is still outside hours -- still unassigned'
+);
+
+select tests.as_user('nova.owner@test.local');
+select crm.set_setting(
+  :'nova', 'assignment.working_hours',
+  format('{"days": ["%s"], "start": "%s", "end": "%s"}', :'nova_today', :'nova_in_start', :'nova_in_end')::jsonb,
+  'team', :'nova_team'
+);
+
+select tests.as_postgres();
+select crm.sweep_lead_reassignment();
+select isnt(
+  (select assigned_to from crm.leads where id = :'nova_hours_lead'),
+  null,
+  'once the team is back in its working hours, the next sweep tick picks up the never-assigned lead'
+);
+
+-- Adding a second team removes the no-ambiguity single-team fallback ----------------------
+
+select tests.as_user('nova.owner@test.local');
+select crm.create_team(:'nova', 'Trading Desk') as nova_team2 \gset
+
+select tests.as_postgres();
+insert into public.contacts_addresses (organization_id, organization_address, service, address, extra)
+values (:'nova', 'nova-phone', 'whatsapp', '919000000071', '{"name": "Nova Lead 2"}');
+select contact_id as nova_contact2 from crm.contact_addresses where organization_id = :'nova' and address = '919000000071' \gset
+select crm._ensure_lead(:'nova', :'nova_contact2', 'organic') as nova_lead2 \gset
+update crm.leads set status = 'qualified' where id = :'nova_lead2';
+select crm._ensure_assignment(:'nova', :'nova_lead2');
+select is(
+  (select assigned_to from crm.leads where id = :'nova_lead2'),
+  null,
+  'once a second team exists, the single-team fallback no longer applies -- unassigned, no guessing'
+);
+
+select tests.create_user('nova.rep5@test.local') as nova_rep5_user \gset
+select tests.add_member(:'nova', 'nova.rep5@test.local', 'viewer') as nova_rep5 \gset
+select tests.as_user('nova.owner@test.local');
+select crm.set_member_role(:'nova_rep5', 'sales_rep');
+
+select tests.as_postgres();
+select is_empty(
+  format($$ select 1 from crm.team_members where agent_id = %L $$, :'nova_rep5'),
+  'with more than one team, granting sales_rep auto-joins no one -- the Members page shows No team instead of guessing'
+);
+
+-- Availability: crm._pick_assignee skips a member marked unavailable ----------------------
+
+select tests.as_user('nova.owner@test.local');
+select crm.create_team(:'nova', 'Availability Test') as nova_avail_team \gset
+select crm.set_team_member(:'nova_avail_team', :'nova_rep1', true);
+select crm.set_team_member(:'nova_avail_team', :'nova_rep2', true);
+
+select tests.as_postgres();
+select isnt(
+  crm._pick_assignee(:'nova', :'nova_avail_team'),
+  null,
+  'both members available -- someone is pickable'
+);
+
+select tests.as_user('nova.owner@test.local');
+select crm.set_team_member_availability(:'nova_avail_team', :'nova_rep1', false);
+
+select tests.as_postgres();
+select is(
+  crm._pick_assignee(:'nova', :'nova_avail_team'),
+  :'nova_rep2'::uuid,
+  'rep1 marked unavailable -- round robin always picks rep2'
+);
+select is(
+  crm._pick_assignee(:'nova', :'nova_avail_team'),
+  :'nova_rep2'::uuid,
+  '...consistently, not a tie-break fluke'
+);
+
+select tests.as_user('nova.rep1@test.local');
+select lives_ok(
+  format($$ select crm.set_team_member_availability(%L, %L, true) $$, :'nova_avail_team', :'nova_rep1'),
+  'rep1 can mark themselves available again without teams.manage'
+);
+
+select tests.as_user('nova.rep2@test.local');
+select throws_ok(
+  format($$ select crm.set_team_member_availability(%L, %L, false) $$, :'nova_avail_team', :'nova_rep1'),
+  '42501',
+  null,
+  'rep2 cannot mark a DIFFERENT member unavailable without teams.manage'
+);
+
+-- Team manager: label only, requires existing membership -----------------------------------
+
+select tests.as_user('nova.owner@test.local');
+select throws_ok(
+  format($$ select crm.set_team_manager(%L, %L) $$, :'nova_avail_team', :'nova_manager'),
+  '22023',
+  null,
+  'cannot mark a non-member as the team manager'
+);
+select lives_ok(
+  format($$ select crm.set_team_manager(%L, %L) $$, :'nova_avail_team', :'nova_rep2'),
+  'can mark an existing member as the manager'
+);
+select is(
+  (select manager_agent_id from crm.teams where id = :'nova_avail_team'),
+  :'nova_rep2'::uuid,
+  '...and it sticks'
+);
+select lives_ok(
+  format($$ select crm.set_team_manager(%L, null) $$, :'nova_avail_team'),
+  'clearing the manager with null succeeds'
+);
+select is(
+  (select manager_agent_id from crm.teams where id = :'nova_avail_team'),
+  null,
+  '...and it is cleared'
+);
+
+-- Permission matrix: Sales Manager gets teams.manage, never members.manage/organization.manage --
+
+select tests.as_user('nova.manager@test.local');
+select lives_ok(
+  format($$ select crm.create_team(%L, 'Manager Test Team') $$, :'nova'),
+  'a Sales Manager can create a team (teams.manage)'
+);
+select id as nova_mgr_team from crm.teams where organization_id = :'nova' and name = 'Manager Test Team' \gset
+
+select lives_ok(
+  format($$ select crm.set_team_member(%L, %L, true) $$, :'nova_mgr_team', :'nova_rep1'),
+  'a Sales Manager can add a member to a team'
+);
+select lives_ok(
+  format($$ select crm.set_team_member_weight(%L, %L, 2) $$, :'nova_mgr_team', :'nova_rep1'),
+  'a Sales Manager can set a member''s weight'
+);
+select lives_ok(
+  format($$ select crm.set_team_manager(%L, %L) $$, :'nova_mgr_team', :'nova_rep1'),
+  'a Sales Manager can mark the team manager'
+);
+select lives_ok(
+  format($$ select crm.set_team_member_availability(%L, %L, false) $$, :'nova_mgr_team', :'nova_rep1'),
+  'a Sales Manager can mark another member unavailable'
+);
+select lives_ok(
+  format($$ select crm.set_assignment_rule(%L, %L, null, null, null, 1) $$, :'nova', :'nova_mgr_team'),
+  'a Sales Manager can create an assignment rule'
+);
+select id as nova_mgr_rule from crm.assignment_rules
+  where organization_id = :'nova' and team_id = :'nova_mgr_team' \gset
+select lives_ok(
+  format($$ select crm.update_assignment_rule(%L, %L, 'hi', null, null, 1, true) $$, :'nova_mgr_rule', :'nova_mgr_team'),
+  'a Sales Manager can update an assignment rule'
+);
+select lives_ok(
+  format($$ select crm.delete_assignment_rule(%L) $$, :'nova_mgr_rule'),
+  'a Sales Manager can delete an assignment rule'
+);
+select lives_ok(
+  format(
+    $$ select crm.set_setting(%L, 'assignment.working_hours',
+         '{"days": ["mon"], "start": "09:00", "end": "18:00"}'::jsonb, 'team', %L) $$,
+    :'nova', :'nova_mgr_team'
+  ),
+  'a Sales Manager can set their team''s working hours'
+);
+
+select tests.as_user('nova.owner@test.local');
+select crm.invite_member(:'nova', 'nova.invitee@test.local', 'sales_rep') as nova_invitation \gset
+
+select tests.as_user('nova.manager@test.local');
+select throws_ok(
+  format($$ select crm.invite_member(%L, 'nova.invitee2@test.local', 'sales_rep') $$, :'nova'),
+  '42501', null,
+  'a Sales Manager cannot invite a member (members.invite)'
+);
+select throws_ok(
+  format($$ select crm.revoke_invitation(%L) $$, :'nova_invitation'),
+  '42501', null,
+  'a Sales Manager cannot revoke an invitation (members.invite)'
+);
+select throws_ok(
+  format($$ select crm.set_member_role(%L, 'sales_rep') $$, :'nova_rep1'),
+  '42501', null,
+  'a Sales Manager cannot change a member''s role (members.manage)'
+);
+select throws_ok(
+  format($$ select crm.deactivate_member(%L) $$, :'nova_rep1'),
+  '42501', null,
+  'a Sales Manager cannot deactivate a member (members.manage)'
+);
+select throws_ok(
+  format($$ select crm.set_setting(%L, 'assignment.auto_assign', 'true'::jsonb) $$, :'nova'),
+  '42501', null,
+  'a Sales Manager cannot change the tenant-wide auto-assign default (organization.manage)'
+);
+
+-- Confirming regression: owner-tier billing RLS is untouched by teams.manage ---------------
+
+select tests.as_postgres();
+insert into billing.invoices (organization_id) values (:'nova') returning id as nova_invoice \gset
+insert into billing.payments (invoice_id, organization_id, amount) values (:'nova_invoice', :'nova', 100);
+
+select tests.as_user('nova.manager@test.local');
+select is_empty(
+  format($$ select 1 from billing.invoices where organization_id = %L $$, :'nova'),
+  'a Sales Manager cannot read their org''s billing invoices (owner-tier RLS, unaffected by teams.manage)'
+);
+select is_empty(
+  format($$ select 1 from billing.payments where organization_id = %L $$, :'nova'),
+  'a Sales Manager cannot read their org''s billing payments'
+);
+
+select tests.as_user('nova.owner@test.local');
+select isnt(
+  (select count(*) from billing.invoices where organization_id = :'nova'),
+  0::bigint,
+  'sanity check: the owner CAN see it -- confirms RLS, not a missing row, blocked the manager above'
+);
+select isnt(
+  (select count(*) from billing.payments where organization_id = :'nova'),
+  0::bigint,
+  '...same sanity check for payments'
 );
 
 select * from finish();

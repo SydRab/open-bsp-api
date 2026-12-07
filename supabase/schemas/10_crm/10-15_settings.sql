@@ -487,7 +487,7 @@ as $$
 declare
   v_id uuid;
 begin
-  perform crm.require_permission(p_organization_id, 'members.manage');
+  perform crm.require_permission(p_organization_id, 'teams.manage');
 
   insert into crm.teams (organization_id, name)
   values (p_organization_id, trim(p_name))
@@ -505,7 +505,7 @@ as $$
 begin
   perform crm.require_permission(
     (select t.organization_id from crm.teams t where t.id = p_team_id),
-    'members.manage'
+    'teams.manage'
   );
 
   update crm.teams set name = trim(p_name) where id = p_team_id;
@@ -520,7 +520,7 @@ as $$
 begin
   perform crm.require_permission(
     (select t.organization_id from crm.teams t where t.id = p_team_id),
-    'members.manage'
+    'teams.manage'
   );
 
   delete from crm.teams where id = p_team_id;
@@ -541,7 +541,7 @@ as $$
 declare
   v_org uuid := (select t.organization_id from crm.teams t where t.id = p_team_id);
 begin
-  perform crm.require_permission(v_org, 'members.manage');
+  perform crm.require_permission(v_org, 'teams.manage');
 
   if not p_member then
     delete from crm.team_members

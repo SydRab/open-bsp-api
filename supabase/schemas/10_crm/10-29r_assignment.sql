@@ -6,12 +6,18 @@
 -- current owner; there is no separate assignment-history table -- like
 -- every other lead mutation, crm.audit_log carries the trail.
 --
--- Rules are an ordered, admin-editable list (organization.manage): each
--- one matches on language/source/campaign-or-ad-ref (all optional --
--- null means "any"), first match wins. No match, or an exhausted pool
--- (everyone over capacity or off-hours), leaves the lead unassigned for
--- manual pickup -- confirmed with the user: no guessing fallback that
--- could route a Hindi-speaking lead to an English-only rep.
+-- Rules are an ordered, admin-editable list (teams.manage): each one
+-- matches on language/source/campaign-or-ad-ref (all optional -- null
+-- means "any"), first match wins. No match, or an exhausted pool
+-- (everyone over capacity, off-hours, or unavailable), leaves the lead
+-- unassigned for manual pickup -- confirmed with the user: no guessing
+-- fallback across teams that could route a Hindi-speaking lead to an
+-- English-only rep. The one exception (P3-05b): if the org has exactly
+-- one team, there's no ambiguity to guess across, so crm._ensure_
+-- assignment (10-29s) uses it directly even with zero rules configured --
+-- and crm.sweep_lead_reassignment (10-29s) retries any still-unassigned
+-- qualified lead every tick, so "outside hours" or "exhausted pool" means
+-- "waits," not "stuck forever."
 create table crm.assignment_rules (
   id uuid default gen_random_uuid() not null,
   organization_id uuid not null,
