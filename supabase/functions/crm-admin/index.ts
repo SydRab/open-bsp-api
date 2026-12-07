@@ -100,8 +100,10 @@ Deno.serve(async (req) => {
     rpc: (
       name: string,
       args: Record<string, unknown>,
+    ) => Promise<
       // deno-lint-ignore no-explicit-any
-    ) => Promise<{ data: any; error: { message: string; code?: string } | null }>;
+      { data: any; error: { message: string; code?: string } | null }
+    >;
   };
   const { data, error } = await client.rpc(entry.rpc, built.args);
 
@@ -115,20 +117,31 @@ Deno.serve(async (req) => {
       status,
     });
     return json(
-      { message: status === 500 ? "the action could not be completed" : error.message },
+      {
+        message: status === 500
+          ? "the action could not be completed"
+          : error.message,
+      },
       status,
     );
   }
 
   const platformAction = PLATFORM_AUDIT_ACTION[action];
   if (platformAction) {
-    const { error: auditError } = await admin.schema("crm").rpc("write_platform_audit", {
-      p_admin_id: adminId,
-      p_action: platformAction,
-      p_target_type: "organization",
-      p_target_id: typeof body.organization_id === "string" ? body.organization_id : undefined,
-      p_details: typeof body.feature_key === "string" ? { feature_key: body.feature_key } : {},
-    });
+    const { error: auditError } = await admin.schema("crm").rpc(
+      "write_platform_audit",
+      {
+        p_admin_id: adminId,
+        p_action: platformAction,
+        p_target_type: "organization",
+        p_target_id: typeof body.organization_id === "string"
+          ? body.organization_id
+          : undefined,
+        p_details: typeof body.feature_key === "string"
+          ? { feature_key: body.feature_key }
+          : {},
+      },
+    );
     if (auditError) {
       // The action already succeeded; a missed platform-log entry is not
       // worth failing the request over, but it is worth knowing about.

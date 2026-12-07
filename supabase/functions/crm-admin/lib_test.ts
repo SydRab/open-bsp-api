@@ -51,7 +51,12 @@ Deno.test("set_feature_override validates enabled and feature_key", () => {
   );
   assertEquals(
     ACTIONS.set_feature_override.build(
-      { organization_id: ORG, feature_key: "ai_agents", enabled: true, reason: "beta" },
+      {
+        organization_id: ORG,
+        feature_key: "ai_agents",
+        enabled: true,
+        reason: "beta",
+      },
       ADMIN,
     ),
     {
@@ -88,7 +93,12 @@ Deno.test("grant_support_access requires a reason and defaults hours to 24", () 
       ADMIN,
     ),
     {
-      args: { p_organization_id: ORG, p_admin_id: ADMIN, p_reason: "ticket #42", p_hours: 24 },
+      args: {
+        p_organization_id: ORG,
+        p_admin_id: ADMIN,
+        p_reason: "ticket #42",
+        p_hours: 24,
+      },
     },
   );
 });
@@ -98,7 +108,10 @@ Deno.test("grant_platform_admin takes an email, not a user id", () => {
     error: "email is required",
   });
   assertEquals(
-    ACTIONS.grant_platform_admin.build({ email: "new.admin@example.com" }, ADMIN),
+    ACTIONS.grant_platform_admin.build(
+      { email: "new.admin@example.com" },
+      ADMIN,
+    ),
     { args: { p_email: "new.admin@example.com", p_granted_by: ADMIN } },
   );
 });

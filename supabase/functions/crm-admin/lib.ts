@@ -27,7 +27,9 @@ export function statusForPgError(code: string | undefined): number {
   }
 }
 
-export type ActionResult = { error: string } | { args: Record<string, unknown> };
+export type ActionResult = { error: string } | {
+  args: Record<string, unknown>;
+};
 
 /**
  * One entry per action: which crm function it calls, and how to build that
@@ -40,16 +42,23 @@ export type ActionResult = { error: string } | { args: Record<string, unknown> }
  */
 export const ACTIONS: Record<
   string,
-  { rpc: string; build: (body: Record<string, unknown>, adminId: string) => ActionResult }
+  {
+    rpc: string;
+    build: (body: Record<string, unknown>, adminId: string) => ActionResult;
+  }
 > = {
   list_tenants: {
     rpc: "list_tenants",
-    build: (b) => ({ args: { p_search: typeof b.search === "string" ? b.search : null } }),
+    build: (b) => ({
+      args: { p_search: typeof b.search === "string" ? b.search : null },
+    }),
   },
   suspend: {
     rpc: "suspend_organization",
     build: (b) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       return {
         args: {
           p_organization_id: b.organization_id,
@@ -61,18 +70,24 @@ export const ACTIONS: Record<
   reactivate: {
     rpc: "reactivate_organization",
     build: (b) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       return { args: { p_organization_id: b.organization_id } };
     },
   },
   set_feature_override: {
     rpc: "set_organization_feature",
     build: (b) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       if (typeof b.feature_key !== "string" || b.feature_key === "") {
         return { error: "feature_key is required" };
       }
-      if (typeof b.enabled !== "boolean") return { error: "enabled must be true or false" };
+      if (typeof b.enabled !== "boolean") {
+        return { error: "enabled must be true or false" };
+      }
       return {
         args: {
           p_organization_id: b.organization_id,
@@ -87,11 +102,18 @@ export const ACTIONS: Record<
   clear_feature_override: {
     rpc: "clear_organization_feature",
     build: (b) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       if (typeof b.feature_key !== "string" || b.feature_key === "") {
         return { error: "feature_key is required" };
       }
-      return { args: { p_organization_id: b.organization_id, p_feature_key: b.feature_key } };
+      return {
+        args: {
+          p_organization_id: b.organization_id,
+          p_feature_key: b.feature_key,
+        },
+      };
     },
   },
   set_kill_switch: {
@@ -100,26 +122,36 @@ export const ACTIONS: Record<
       if (typeof b.feature_key !== "string" || b.feature_key === "") {
         return { error: "feature_key is required" };
       }
-      if (typeof b.enabled !== "boolean") return { error: "enabled must be true or false" };
+      if (typeof b.enabled !== "boolean") {
+        return { error: "enabled must be true or false" };
+      }
       return { args: { p_feature_key: b.feature_key, p_enabled: b.enabled } };
     },
   },
   set_tier: {
     rpc: "set_organization_tier",
     build: (b, adminId) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       if (typeof b.tier_id !== "string" || b.tier_id === "") {
         return { error: "tier_id is required" };
       }
       return {
-        args: { p_organization_id: b.organization_id, p_tier_id: b.tier_id, p_admin_id: adminId },
+        args: {
+          p_organization_id: b.organization_id,
+          p_tier_id: b.tier_id,
+          p_admin_id: adminId,
+        },
       };
     },
   },
   upgrade_pack: {
     rpc: "admin_upgrade_organization_pack",
     build: (b, adminId) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       return {
         args: {
           p_organization_id: b.organization_id,
@@ -132,8 +164,12 @@ export const ACTIONS: Record<
   grant_support_access: {
     rpc: "grant_support_access",
     build: (b, adminId) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
-      if (typeof b.reason !== "string" || b.reason === "") return { error: "reason is required" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
+      if (typeof b.reason !== "string" || b.reason === "") {
+        return { error: "reason is required" };
+      }
       return {
         args: {
           p_organization_id: b.organization_id,
@@ -154,20 +190,28 @@ export const ACTIONS: Record<
   list_support_access: {
     rpc: "get_support_access",
     build: (b) => ({
-      args: { p_organization_id: isUuid(b.organization_id) ? b.organization_id : null },
+      args: {
+        p_organization_id: isUuid(b.organization_id) ? b.organization_id : null,
+      },
     }),
   },
   get_tenant_config: {
     rpc: "admin_get_tenant_config",
     build: (b, adminId) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
-      return { args: { p_organization_id: b.organization_id, p_admin_id: adminId } };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
+      return {
+        args: { p_organization_id: b.organization_id, p_admin_id: adminId },
+      };
     },
   },
   get_tenant_audit_log: {
     rpc: "admin_get_audit_log",
     build: (b, adminId) => {
-      if (!isUuid(b.organization_id)) return { error: "organization_id must be a uuid" };
+      if (!isUuid(b.organization_id)) {
+        return { error: "organization_id must be a uuid" };
+      }
       return {
         args: {
           p_organization_id: b.organization_id,
