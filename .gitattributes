@@ -1,0 +1,3 @@
+# Store and check out text files with LF on every OS, so formatters (deno fmt,
+# prettier) pass locally on Windows exactly as in CI. Binaries are detected automatically.
+* text=auto eol=lf
