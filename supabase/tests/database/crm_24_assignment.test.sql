@@ -6,7 +6,7 @@
 begin;
 \ir _helpers.psql
 
-select plan(71);
+select plan(79);
 
 select tests.create_user('owner@test.local') as owner_user \gset
 select tests.create_user('viewer@test.local') as viewer_user \gset
@@ -296,36 +296,111 @@ select tests.add_member(:'nova', 'nova.manager@test.local', 'sales_manager') as 
 select tests.add_member(:'nova', 'nova.rep1@test.local', 'sales_rep') as nova_rep1 \gset
 select tests.add_member(:'nova', 'nova.rep2@test.local', 'sales_rep') as nova_rep2 \gset
 
--- Default team bootstrap -------------------------------------------------------------------
+-- Default team bootstrap -- now trigger-driven ----------------------------------------------
+--
+-- Found 2026-12-07 via manual click-through: the original auto_join_default_team trigger only
+-- *joined* an already-existing sole team, so an org whose reps were added before any lead ever
+-- qualified (crm._ensure_assignment is the other bootstrap caller, and it only runs then) never
+-- got a "Sales" team created at all. The trigger now calls crm._ensure_default_team itself the
+-- moment a sales_rep/sales_manager role is assigned -- so by the time the manager and both reps
+-- were added above (tests.add_member, which goes through crm.set_member_role's own update path),
+-- the team already exists; nothing here needs to call the bootstrap manually anymore.
 
 select tests.as_postgres();
 select is(
   (select count(*) from crm.teams where organization_id = :'nova'),
-  0::bigint,
-  'Nova Academy starts with zero teams'
+  1::bigint,
+  'adding the sales_manager/sales_rep members above already created the default team via the ' ||
+  'role-change trigger -- no lead needed to qualify first'
 );
-
-select crm._ensure_default_team(:'nova') as nova_team \gset
+select id as nova_team from crm.teams where organization_id = :'nova' \gset
 select is(
   (select name from crm.teams where id = :'nova_team'),
   'Sales',
-  'the bootstrap creates a team named Sales'
+  'the trigger-driven bootstrap creates a team named Sales'
 );
 select is(
   (select count(*) from crm.team_members where team_id = :'nova_team'),
   3::bigint,
-  'the manager and both reps are added as members'
+  'the manager and both reps are already members, with no manual bootstrap call needed'
 );
 select is(
   crm._ensure_default_team(:'nova'),
   :'nova_team'::uuid,
-  'calling the bootstrap again is a no-op -- same team id'
+  'calling the bootstrap function directly is still a no-op -- same team id'
 );
 select is(
   (select count(*) from crm.teams where organization_id = :'nova'),
   1::bigint,
   '...still exactly one team, no duplicate'
 );
+
+-- Trigger-driven bootstrap on a genuinely empty org, isolated from Nova Academy's setup above --
+
+select tests.create_user('echo.owner@test.local') as echo_owner_user \gset
+select tests.create_org('echo.owner@test.local', 'Echo Academy') as echo \gset
+select tests.create_user('echo.rep1@test.local') as echo_rep1_user \gset
+
+select tests.as_postgres();
+select is(
+  (select count(*) from crm.teams where organization_id = :'echo'),
+  0::bigint,
+  'Echo Academy starts with zero teams -- no sales role assigned yet'
+);
+
+select tests.add_member(:'echo', 'echo.rep1@test.local', 'sales_rep') as echo_rep1 \gset
+select is(
+  (select count(*) from crm.teams where organization_id = :'echo'),
+  1::bigint,
+  'assigning the very first sales_rep role creates the default team immediately'
+);
+select id as echo_team from crm.teams where organization_id = :'echo' \gset
+select is(
+  (select name from crm.teams where id = :'echo_team'),
+  'Sales',
+  'the auto-created team is named Sales'
+);
+select isnt(
+  (select 1 from crm.team_members where team_id = :'echo_team' and agent_id = :'echo_rep1'),
+  null,
+  'the rep whose role assignment triggered the bootstrap is already a member of it'
+);
+
+-- crm.ensure_default_team: the second entry point (opening Teams & routing with no team yet) ---
+
+select tests.create_user('foxtrot.owner@test.local') as foxtrot_owner_user \gset
+select tests.create_org('foxtrot.owner@test.local', 'Foxtrot Academy') as foxtrot \gset
+select tests.create_user('foxtrot.viewer@test.local') as foxtrot_viewer_user \gset
+select tests.add_member(:'foxtrot', 'foxtrot.viewer@test.local', 'viewer') as foxtrot_viewer \gset
+
+select tests.as_postgres();
+select is(
+  (select count(*) from crm.teams where organization_id = :'foxtrot'),
+  0::bigint,
+  'Foxtrot Academy has no sales_rep/sales_manager yet, so still zero teams'
+);
+
+select tests.as_user('foxtrot.viewer@test.local');
+select throws_ok(
+  format($$ select crm.ensure_default_team(%L) $$, :'foxtrot'),
+  '42501', null,
+  'a viewer cannot call ensure_default_team directly -- requires teams.manage'
+);
+
+select tests.as_user('foxtrot.owner@test.local');
+select crm.ensure_default_team(:'foxtrot') as foxtrot_team \gset
+select is(
+  (select name from crm.teams where id = :'foxtrot_team'),
+  'Sales',
+  'an owner opening Teams & routing on a team-less org creates the default team on demand'
+);
+select is(
+  crm.ensure_default_team(:'foxtrot'),
+  :'foxtrot_team'::uuid,
+  'calling it again is a no-op -- same team id, matching the page''s own repeated-mount guard'
+);
+
+select tests.as_postgres();
 
 -- Auto-join on a later sales_rep role grant, while there's still exactly one team ----------
 

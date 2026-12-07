@@ -485,14 +485,19 @@ select results_eq(
   $$,
   'setting changes and resets are audited with before and after'
 );
+-- [crm] P3-05b follow-up: assigning 'rep' the sales_rep role above (line 19) now bootstraps
+-- the org's default "Sales" team via the role-change trigger (crm._ensure_default_team), and
+-- the generic crm.audit_team_members/crm.teams audit triggers audit that exactly like any other
+-- team creation/membership change -- so the two leading rows below are the bootstrap, not North/
+-- South.
 select results_eq(
   format($$
     select action from crm.audit_log
     where organization_id = %L and action like 'team.%%' order by id
   $$, :'org'),
-  $$ values ('team.created'::text), ('team.created'), ('team.member_added'),
-            ('team.member_added'), ('team.deleted') $$,
-  'team changes are audited'
+  $$ values ('team.created'::text), ('team.member_added'), ('team.created'), ('team.created'),
+            ('team.member_added'), ('team.member_added'), ('team.deleted') $$,
+  'team changes are audited, including the default-team bootstrap'
 );
 
 select * from finish();

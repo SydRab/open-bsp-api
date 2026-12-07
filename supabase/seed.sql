@@ -118,8 +118,15 @@ insert into billing.costs (provider, product, quantity, unit, pricing) values
 -- 1. Mountain Peaks (Org 1) - Neutral creatures - Most complete, has all test data
 --    - goat@craft.com (owner) - also admin of Plains, pending admin invite from Dark Forest
 --    - spider@craft.com (admin)
---    - enderman@craft.com (member)
+--    - enderman@craft.com (member, crm role: viewer)
 --    - bat@craft.com (pending invitation - not registered)
+--    - wolf@craft.com (crm role: sales_manager) -- P3-05b test fixture
+--    - fox@craft.com, rabbit@craft.com (crm role: sales_rep) -- P3-05b test fixtures
+--      Assigning wolf's sales_manager role below is this org's first sales_rep/sales_manager
+--      role grant, so it bootstraps the default "Sales" team (crm._ensure_default_team via the
+--      role-change trigger); fox and rabbit then auto-join it as the sole team. All three start
+--      out in that one team, ready to exercise Settings -> Teams & routing without any manual
+--      setup.
 --
 -- 2. Plains (Org 2) - Passive creatures - For cross-org testing
 --    - sheep@craft.com (owner)
@@ -147,7 +154,11 @@ insert into auth.users (instance_id, id, aud, role, email, encrypted_password, r
   -- Org 2 owner (passive creature)
   ('00000000-0000-0000-0000-000000000000', '296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a', 'authenticated', 'authenticated', 'sheep@craft.com', crypt('sheep', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Sheep", "email": "sheep@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', ''),
   -- Org 3 owner (aggressive creature)
-  ('00000000-0000-0000-0000-000000000000', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', 'authenticated', 'authenticated', 'zombie@craft.com', crypt('zombie', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Zombie", "email": "zombie@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', '')
+  ('00000000-0000-0000-0000-000000000000', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', 'authenticated', 'authenticated', 'zombie@craft.com', crypt('zombie', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Zombie", "email": "zombie@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', ''),
+  -- Org 1 users continued (P3-05b test fixtures: 1 sales_manager + 2 sales_reps)
+  ('00000000-0000-0000-0000-000000000000', '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70', 'authenticated', 'authenticated', 'wolf@craft.com', crypt('wolf', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Wolf", "email": "wolf@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', ''),
+  ('00000000-0000-0000-0000-000000000000', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', 'authenticated', 'authenticated', 'fox@craft.com', crypt('fox', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Fox", "email": "fox@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', ''),
+  ('00000000-0000-0000-0000-000000000000', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', 'authenticated', 'authenticated', 'rabbit@craft.com', crypt('rabbit', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Rabbit", "email": "rabbit@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', '')
 ;
 
 -- Create auth identities for all users
@@ -156,8 +167,18 @@ insert into auth.identities (id, user_id, provider_id, identity_data, provider, 
   ('7c8a9b2d-4e3f-5a6b-8c9d-0e1f2a3b4c5d', '7c8a9b2d-4e3f-5a6b-8c9d-0e1f2a3b4c5d', '7c8a9b2d-4e3f-5a6b-8c9d-0e1f2a3b4c5d', '{"sub": "7c8a9b2d-4e3f-5a6b-8c9d-0e1f2a3b4c5d", "email":"spider@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
   ('9d0e1f2a-3b4c-5d6e-7f8a-9b0c1d2e3f4a', '9d0e1f2a-3b4c-5d6e-7f8a-9b0c1d2e3f4a', '9d0e1f2a-3b4c-5d6e-7f8a-9b0c1d2e3f4a', '{"sub": "9d0e1f2a-3b4c-5d6e-7f8a-9b0c1d2e3f4a", "email":"enderman@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
   ('296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a', '296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a', '296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a', '{"sub": "296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a", "email":"sheep@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
-  ('3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '{"sub": "3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b", "email":"zombie@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()))
+  ('3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '{"sub": "3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b", "email":"zombie@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
+  ('1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70', '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70', '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70', '{"sub": "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70", "email":"wolf@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
+  ('2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '{"sub": "2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71", "email":"fox@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
+  ('3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '{"sub": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72", "email":"rabbit@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()))
 ;
+
+-- Mountain Peaks: the org-creation trigger already auto-subscribed it to the lowest tier
+-- ('free', capped at 3 members). P3-05b's test fixtures below add 3 more agents (6 total),
+-- so bump it to 'starter' (cap 10) first -- otherwise the free tier's member cap
+-- (billing.check_limit, errcode PT402) blocks the agents insert partway through.
+update billing.subscriptions set tier_id = 'starter'
+where organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c';
 
 -- Create agents (org memberships). A member has a user_id; an agent without
 -- one is an AI agent (see the AI Agents block below). Invitations are rows in
@@ -167,6 +188,12 @@ insert into public.agents (name, user_id, organization_id, role) values
   ('Goat', '185f2f83-d63a-4c9b-b4a0-7e4a885799e2', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'owner'),
   ('Spider', '7c8a9b2d-4e3f-5a6b-8c9d-0e1f2a3b4c5d', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'admin'),
   ('Enderman', '9d0e1f2a-3b4c-5d6e-7f8a-9b0c1d2e3f4a', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'member'),
+  -- P3-05b test fixtures: 1 sales_manager + 2 sales_reps (crm role assigned below, after this
+  -- insert -- the upstream tier here is just 'member', corrected automatically by the
+  -- sync_agent_tier trigger once the real crm role is set)
+  ('Wolf', '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'member'),
+  ('Fox', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'member'),
+  ('Rabbit', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '3a182d8d-d6d8-44bd-b021-029915476b8c', 'member'),
 
   -- Plains (Org 2) - Passive creatures - Owner + Goat as admin
   ('Sheep', '296f4de0-7f6c-7d9e-1f2a-3b4c5d6e7f8a', '4b293e9e-5f4a-5b7c-9d0e-1f2a3b4c5d6e', 'owner'),
@@ -175,6 +202,29 @@ insert into public.agents (name, user_id, organization_id, role) values
   -- Dark Forest (Org 3) - Aggressive creatures - Owner only; Goat is invited
   ('Zombie', '3a7f5ef1-8e7d-8e0f-2a3b-4c5d6e7f8a9b', '5c3a4f0f-6e5b-6c8d-0e1f-2a3b4c5d6e7f', 'owner')
 ;
+
+-- P3-05b test fixtures (Mountain Peaks): assign the real crm roles. The sync_agent_tier trigger
+-- (10-20_triggers.sql) created a default crm.member_roles row for each of Wolf/Fox/Rabbit above
+-- (mapped from the 'member' tier to the 'viewer' crm role); these updates correct that to the
+-- actual role, same as crm.set_member_role would. Order matters here: Wolf's sales_manager
+-- update is Mountain Peaks' first-ever sales_rep/sales_manager role grant, so it's what
+-- bootstraps the org's default "Sales" team (crm._ensure_default_team, via the role-change
+-- trigger); Fox and Rabbit's sales_rep updates then auto-join them to that same sole team.
+update crm.member_roles set role_id = (
+  select id from crm.roles where organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c' and key = 'sales_manager'
+) where agent_id = (
+  select id from public.agents where user_id = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c70' and organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c'
+);
+update crm.member_roles set role_id = (
+  select id from crm.roles where organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c' and key = 'sales_rep'
+) where agent_id = (
+  select id from public.agents where user_id = '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71' and organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c'
+);
+update crm.member_roles set role_id = (
+  select id from crm.roles where organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c' and key = 'sales_rep'
+) where agent_id = (
+  select id from public.agents where user_id = '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72' and organization_id = '3a182d8d-d6d8-44bd-b021-029915476b8c'
+);
 
 -- Pending invitations (keyed by email; accept_invitation mints the agent)
 insert into public.invitations (organization_id, email, role, invited_by) values

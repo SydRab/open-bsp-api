@@ -140,14 +140,22 @@ for each row
 execute function crm.after_member_role_change();
 
 -- [crm] P3-05b: a rep hired next month shouldn't get zero leads until
--- someone notices. Only when there's exactly one team (no ambiguity to
--- guess across, same principle as crm._ensure_assignment's single-team
--- fallback, 10-29s) and the member's role is specifically 'sales_rep' --
--- not 'sales_manager': the default team already seeds whichever manager
--- existed at bootstrap time (10-29s, crm._ensure_default_team), and a
--- manager promoted later should be added to a team deliberately, not by
--- this trigger. With more than one team, this is a no-op -- the Members
--- page shows "No team" instead of guessing which one.
+-- someone notices. Found 2026-12-07 via manual click-through: the original
+-- version of this trigger only *joined* an already-existing sole team, so
+-- an org with zero teams (the normal case before this trigger ever existed,
+-- or any org whose first lead hasn't qualified yet -- crm._ensure_assignment
+-- is the *other* zero-setup bootstrap path, and it only runs then) never got
+-- its "Sales" team created at all. Now calls crm._ensure_default_team first,
+-- which is idempotent (a no-op once any team exists) and -- being the same
+-- bootstrap the qualified-lead path uses -- seeds every current
+-- sales_rep/sales_manager into the team it creates, not just this one row.
+--
+-- The single-team join below stays sales_rep-only and still only fires
+-- when exactly one team exists (no ambiguity to guess across, same
+-- principle as crm._ensure_assignment's single-team fallback, 10-29s): a
+-- sales_manager promoted later should be added to a team deliberately, not
+-- by this trigger, and with more than one team this is a no-op -- the
+-- Members page shows "No team" instead of guessing which one.
 create function crm.after_member_role_change_team() returns trigger
 language plpgsql
 security definer
@@ -158,6 +166,12 @@ declare
   v_team_id uuid;
 begin
   select key into v_role_key from crm.roles where id = new.role_id;
+  if v_role_key not in ('sales_rep', 'sales_manager') then
+    return null;
+  end if;
+
+  perform crm._ensure_default_team(new.organization_id);
+
   if v_role_key is distinct from 'sales_rep' then
     return null;
   end if;
