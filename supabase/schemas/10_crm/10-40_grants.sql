@@ -198,6 +198,13 @@ grant execute on function crm.mark_all_notifications_read(uuid) to authenticated
 -- get_link_click_stats is the one member-callable read.
 grant execute on function crm.get_link_click_stats(uuid) to authenticated;
 
+-- Number health alerts (P2-10 follow-up, 10-29zr).
+-- crm.alert_number_health_degraded is called directly by edge functions
+-- (whatsapp-management's quality poller, the webhook processor's
+-- messaging-limit branch), always as service_role, never a member action --
+-- same "no grant needed beyond the blanket service_role baseline" shape as
+-- alert_template_category_flagged above.
+
 -- Disclaimers (P1-07). render_with_disclaimer is what senders call (edge
 -- functions as service_role; also members and keys, for previews).
 grant execute on function crm.get_disclaimers(uuid) to anon, authenticated;

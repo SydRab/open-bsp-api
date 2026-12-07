@@ -1605,6 +1605,9 @@ isOneToOne: false
 "admin_upgrade_organization_pack":
 { Args: { "p_admin_id": string,"p_organization_id": string,"p_version": number }; Returns: number
                            },
+"alert_number_health_degraded":
+{ Args: { "p_address": string,"p_current": string,"p_issue": string,"p_organization_id": string,"p_previous"?: string }; Returns: undefined
+                           },
 "alert_template_category_flagged":
 { Args: { "p_details"?: Json,"p_language": string,"p_organization_id": string,"p_reason": string,"p_template_name": string }; Returns: undefined
                            },

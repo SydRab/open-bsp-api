@@ -107,6 +107,18 @@ export async function checkNumberQuality(client: Client) {
               `WhatsApp number quality dropped from ${extra.quality_rating} to ${quality_rating}`,
           })
           .throwOnError();
+
+        // [crm] P2-10 follow-up: the logs row above is durable but passive
+        // -- nothing read it to tell an owner. Alert every owner/admin
+        // in-app + WhatsApp (CLAUDE.md's WhatsApp-first rule), same as
+        // P4-07's template-category alert.
+        await client.schema("crm").rpc("alert_number_health_degraded", {
+          p_organization_id: row.organization_id,
+          p_address: row.address,
+          p_issue: "quality_rating",
+          p_current: quality_rating,
+          ...(extra.quality_rating ? { p_previous: extra.quality_rating } : {}),
+        }).throwOnError();
       } else {
         healthy++;
       }

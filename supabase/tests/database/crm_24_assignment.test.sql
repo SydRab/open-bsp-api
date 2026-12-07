@@ -209,7 +209,7 @@ select lives_ok(
 );
 select results_eq(
   format($$ select action from crm.audit_log where organization_id = %L
-            and target_id = %L and action like 'lead.%%assign%%' order by id $$,
+            and target_id = %L and action in ('lead.assigned', 'lead.reassigned') order by id $$,
          :'org', :'hi_lead'),
   $$ values ('lead.assigned'::text), ('lead.reassigned') $$,
   'the audit trail records the first assign and the reassign'

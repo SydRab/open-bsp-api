@@ -752,6 +752,19 @@ export async function processWhatsAppWebhookPayload(
                     `WhatsApp messaging limit downgraded from ${specificExtra.messaging_limit_tier} to ${newTier}`,
                 })
                 .throwOnError();
+
+              // [crm] P2-10 follow-up: same owner/admin WhatsApp alert as
+              // the quality-rating poller (number_health.ts) -- the logs
+              // row above alone never reached anyone.
+              await client.schema("crm").rpc("alert_number_health_degraded", {
+                p_organization_id: specific.organization_id,
+                p_address: specific.address,
+                p_issue: "messaging_limit",
+                p_current: newTier,
+                ...(specificExtra.messaging_limit_tier
+                  ? { p_previous: specificExtra.messaging_limit_tier }
+                  : {}),
+              }).throwOnError();
             }
           }
         } else if (field === "phone_number_name_update") {
