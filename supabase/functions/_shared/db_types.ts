@@ -3516,6 +3516,29 @@ export type Database = {
           tier_cap: number;
         }[];
       };
+      export_campaign_recipients: {
+        Args: { p_bucket?: string; p_campaign_id: string };
+        Returns: {
+          assigned_to: string;
+          assigned_to_name: string;
+          contact_id: string;
+          delivered_at: string;
+          display_name: string;
+          error_code: number;
+          failed_at: string;
+          failure_group: string;
+          first_click_at: string;
+          opted_out_at: string;
+          phone: string;
+          read_at: string;
+          recipient_id: string;
+          recipient_status: string;
+          replied_at: string;
+          sent_at: string;
+          skip_reason: string;
+          stage_moved_at: string;
+        }[];
+      };
       export_contacts: {
         Args: { p_from?: string; p_organization_id: string; p_to?: string };
         Returns: {
@@ -3819,6 +3842,40 @@ export type Database = {
           display_name: string;
           error_category: string;
           skip_reason: string;
+          status: string;
+        }[];
+      };
+      list_campaign_recipients: {
+        Args: { p_after?: string; p_bucket?: string; p_campaign_id: string; p_limit?: number };
+        Returns: {
+          assigned_to: string;
+          assigned_to_name: string;
+          contact_id: string;
+          delivered_at: string;
+          display_name: string;
+          error_code: number;
+          failed_at: string;
+          failure_group: string;
+          first_click_at: string;
+          opted_out_at: string;
+          phone: string;
+          read_at: string;
+          recipient_id: string;
+          recipient_status: string;
+          replied_at: string;
+          sent_at: string;
+          skip_reason: string;
+          stage_moved_at: string;
+        }[];
+      };
+      list_campaigns_for_results: {
+        Args: { p_organization_id: string };
+        Returns: {
+          created_at: string;
+          id: string;
+          name: string;
+          scheduled_at: string;
+          scope: string;
           status: string;
         }[];
       };

@@ -274,6 +274,10 @@ grant execute on function crm.list_campaign_dead_letters(uuid) to authenticated;
 -- member-callable; the _-prefixed helpers stay internal (no grant beyond the
 -- blanket service_role baseline), and run inside it as the definer.
 grant execute on function crm.get_campaign_analytics(uuid) to authenticated;
+-- P4-09 part 2: per-recipient lists, CSV export, the campaign picker.
+grant execute on function crm.list_campaign_recipients(uuid, text, uuid, int) to authenticated;
+grant execute on function crm.export_campaign_recipients(uuid, text) to authenticated;
+grant execute on function crm.list_campaigns_for_results(uuid) to authenticated;
 grant execute on function crm.format_custom_field(uuid, text, text, jsonb, text) to anon, authenticated;
 -- Used by the functions above, which run as the caller.
 grant execute on function crm.clean_custom_fields(jsonb) to anon, authenticated;
