@@ -305,3 +305,6 @@ grant execute on function crm.is_platform_admin(uuid) to anon, authenticated;
 -- and crm._whatsapp_address_has_token are service-role only (the
 -- dispatcher, token health, the campaign sweep): no grant beyond the
 -- blanket service_role baseline above.
+
+-- Pre-pilot hardening (10-29zu). crm.block_disabled_channel_addresses and
+-- crm.fail_disabled_channel_messages are trigger functions: no grant.
