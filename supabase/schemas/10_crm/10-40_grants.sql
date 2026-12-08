@@ -278,6 +278,9 @@ grant execute on function crm.get_campaign_analytics(uuid) to authenticated;
 grant execute on function crm.list_campaign_recipients(uuid, text, uuid, int) to authenticated;
 grant execute on function crm.export_campaign_recipients(uuid, text) to authenticated;
 grant execute on function crm.list_campaigns_for_results(uuid) to authenticated;
+-- P4-09 part 3: follow-up groups. crm._segment_audience_counts is internal
+-- (called by the two campaign estimates), no grant.
+grant execute on function crm.create_followup_segment(uuid, text, text) to authenticated;
 grant execute on function crm.format_custom_field(uuid, text, text, jsonb, text) to anon, authenticated;
 -- Used by the functions above, which run as the caller.
 grant execute on function crm.clean_custom_fields(jsonb) to anon, authenticated;

@@ -374,6 +374,7 @@ declare
   v_organization_id uuid;
   v_tz text;
   v_scheduled_at timestamp with time zone;
+  v_available_after timestamp with time zone;
 begin
   select organization_id into v_organization_id from crm.campaigns where id = p_campaign_id;
   if v_organization_id is null then
@@ -395,6 +396,20 @@ begin
 
   if v_scheduled_at <= now() then
     raise exception 'scheduled time must be in the future' using errcode = '22023';
+  end if;
+
+  -- [crm] P4-09 part 3: a "try again after 24h" follow-up group stays
+  -- locked until Meta's per-person marketing limit (131049) has had 24h to
+  -- reset. Sending earlier just fails again and hurts the number's quality.
+  select s.available_after into v_available_after
+  from crm.campaigns c
+  join crm.segments s on s.id = c.segment_id
+  where c.id = p_campaign_id;
+
+  if v_available_after is not null and v_scheduled_at < v_available_after then
+    raise exception 'this follow-up group can be sent from % (%): Meta asks to wait 24 hours after its marketing limit',
+      to_char(v_available_after at time zone v_tz, 'YYYY-MM-DD HH24:MI'), v_tz
+      using errcode = '22023';
   end if;
 
   update crm.campaigns
@@ -609,10 +624,10 @@ begin
     v_rate,
     'INR'::text,
     case when v_rate is null then null else round(p.opted_in_count * v_rate, 4) end
-  from crm.preview_segment_count(
-    v_campaign.organization_id,
-    (select criteria from crm.segments where id = v_campaign.segment_id)
-  ) p;
+  -- [crm] P4-09 part 3: crm._segment_audience_counts, not
+  -- preview_segment_count(criteria) -- a static segment is counted by its
+  -- frozen members, which is what the fan-out really sends to.
+  from crm._segment_audience_counts(v_campaign.segment_id) p;
 end;
 $$;
 

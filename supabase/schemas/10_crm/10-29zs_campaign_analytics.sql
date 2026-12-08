@@ -437,7 +437,8 @@ $$;
 -- Names, phones and rep names are joined after the page is cut.
 -- Buckets: all, delivered_not_read, read_not_replied, replied, clicked,
 -- clicked_not_replied, failed, failed:<failure group>, opted_out, skipped,
--- stage_moved, pending.
+-- stage_moved, pending, marketing_capped (part 3: Meta 131049, or skipped
+-- by the 24h cooldown -- the "try again after 24h" group).
 create function crm._campaign_bucket_rows(
   p_campaign_id uuid,
   p_visible_agents uuid[],
@@ -485,6 +486,8 @@ as $$
         when p_bucket = 'opted_out' then o.opted_out_at is not null
         when p_bucket = 'skipped' then o.recipient_status = 'skipped'
         when p_bucket = 'stage_moved' then o.stage_moved_at is not null
+        when p_bucket = 'marketing_capped' then
+          o.failure_group = 'marketing_cap' or o.skip_reason = 'marketing_cap_cooldown'
         when p_bucket = 'pending' then
           o.recipient_status <> 'skipped' and o.failed_at is null and o.sent_at is null
         else false
@@ -553,7 +556,7 @@ begin
   if p_bucket is null or not (
     p_bucket in (
       'all', 'delivered_not_read', 'read_not_replied', 'replied', 'clicked', 'clicked_not_replied',
-      'failed', 'opted_out', 'skipped', 'stage_moved', 'pending'
+      'failed', 'opted_out', 'skipped', 'stage_moved', 'pending', 'marketing_capped'
     )
     or p_bucket ~ '^failed:[a-z_]+$'
   ) then
@@ -707,5 +710,120 @@ begin
       )
     )
   order by coalesce(c.scheduled_at, c.created_at) desc;
+end;
+$$;
+
+-- Part 3: one-click follow-up groups ------------------------------------------------------
+
+-- A follow-up group remembers the campaign it came from. Set null (not
+-- cascade) when that campaign is deleted: the group itself is still a
+-- valid list, and source_bucket keeps it marked as a follow-up group.
+alter table only crm.segments
+add constraint segments_source_campaign_id_fkey
+foreign key (source_campaign_id) references crm.campaigns(id) on delete set null;
+
+-- Turns one result bucket into a static segment ("follow-up group") that a
+-- new campaign can target. Members are frozen from the same
+-- crm._campaign_recipient_outcomes the counts and lists read, so the group
+-- matches the list the user was looking at. Buckets:
+--   delivered_not_read, read_not_replied, clicked_not_replied
+--   marketing_capped -- Meta 131049, or skipped by the 24h cooldown. Locked
+--     with available_after = the latest cap in the group + 24h (for a
+--     cooldown skip, the skip time + 24h -- its cap was at most 24h
+--     before that, so this is never early).
+-- broadcasts.create only (it creates a sendable audience). Raises 22023 for
+-- an unknown bucket or an empty group, rather than saving an empty list.
+create function crm.create_followup_segment(
+  p_campaign_id uuid,
+  p_bucket text,
+  p_name text default null
+) returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_campaign crm.campaigns;
+  v_id uuid;
+  v_count bigint;
+  v_available_after timestamp with time zone;
+  v_name text;
+begin
+  select * into v_campaign from crm.campaigns where id = p_campaign_id;
+  if not found then
+    raise exception 'campaign not found' using errcode = 'P0002';
+  end if;
+
+  perform crm.require_permission(v_campaign.organization_id, 'broadcasts.create');
+
+  if p_bucket is null
+    or p_bucket not in ('delivered_not_read', 'read_not_replied', 'clicked_not_replied', 'marketing_capped')
+  then
+    raise exception 'unknown follow-up group: %', p_bucket using errcode = '22023';
+  end if;
+
+  v_name := left(coalesce(
+    nullif(trim(p_name), ''),
+    case p_bucket
+      when 'delivered_not_read' then 'Delivered, not read'
+      when 'read_not_replied' then 'Read, no reply'
+      when 'clicked_not_replied' then 'Clicked, no reply'
+      when 'marketing_capped' then 'Try again after 24h'
+    end || ' – ' || v_campaign.name
+  ), 100);
+
+  with picked as materialized (
+    select
+      o.contact_id,
+      case when o.failure_group = 'marketing_cap' then o.failed_at else cr.updated_at end as capped_at
+    from crm._campaign_recipient_outcomes(p_campaign_id, null) o
+    join crm.campaign_recipients cr on cr.id = o.recipient_id
+    where case p_bucket
+      when 'delivered_not_read' then o.delivered_at is not null and o.read_at is null
+      when 'read_not_replied' then o.read_at is not null and o.replied_at is null
+      when 'clicked_not_replied' then o.first_click_at is not null and o.replied_at is null
+      when 'marketing_capped' then
+        o.failure_group = 'marketing_cap' or o.skip_reason = 'marketing_cap_cooldown'
+      else false
+    end
+  ),
+  seg as (
+    insert into crm.segments (
+      organization_id, name, type, criteria, refreshed_at,
+      source_campaign_id, source_bucket, available_after
+    )
+    select
+      v_campaign.organization_id, v_name, 'static', '[]'::jsonb, now(),
+      p_campaign_id, p_bucket,
+      case when p_bucket = 'marketing_capped'
+        then (select max(p.capped_at) from picked p) + interval '24 hours'
+      end
+    where exists (select 1 from picked)
+    returning id, available_after
+  ),
+  members as (
+    insert into crm.segment_members (organization_id, segment_id, contact_id)
+    select v_campaign.organization_id, seg.id, p.contact_id
+    from seg, picked p
+    on conflict do nothing
+    returning 1
+  )
+  select seg.id, seg.available_after, (select count(*) from members)
+  into v_id, v_available_after, v_count
+  from seg;
+
+  if v_id is null then
+    raise exception 'nobody is in this group' using errcode = '22023';
+  end if;
+
+  perform crm.write_audit(
+    v_campaign.organization_id, 'segment.followup_created', 'segment', v_id::text,
+    jsonb_build_object(
+      'campaign_id', p_campaign_id, 'bucket', p_bucket, 'count', v_count,
+      'available_after', v_available_after
+    )
+  );
+
+  return v_id;
 end;
 $$;

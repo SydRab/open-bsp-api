@@ -19,6 +19,19 @@ create table crm.segments (
   -- once, so in practice this is only ever null before that first run
   -- completes.
   refreshed_at timestamp with time zone,
+  -- [crm] P4-09 part 3: a follow-up group made from one campaign result
+  -- bucket (crm.create_followup_segment, 10-29zs). Always static, with
+  -- empty criteria: its members are frozen from the campaign outcome, not
+  -- from a contact filter, so it can never be refreshed or re-filtered.
+  -- source_bucket (not source_campaign_id, which goes null if the campaign
+  -- is deleted) is what marks a row as a follow-up group. available_after
+  -- is the earliest time a campaign may send to it (the "try again after
+  -- 24h" lock after Meta 131049); enforced by crm.schedule_campaign and the
+  -- fan-out launch step. The FK to crm.campaigns lives in 10-29zs, after
+  -- that table exists.
+  source_campaign_id uuid,
+  source_bucket text,
+  available_after timestamp with time zone,
   created_at timestamp with time zone default now() not null,
   updated_at timestamp with time zone default now() not null
 );
@@ -38,6 +51,20 @@ add constraint segments_name_check
 check (length(trim(name)) > 0 and length(name) <= 100);
 
 create index segments_organization_id_idx on crm.segments (organization_id);
+
+alter table only crm.segments
+add constraint segments_source_bucket_check
+check (
+  source_bucket is null
+  or (
+    type = 'static'
+    and source_bucket in ('delivered_not_read', 'read_not_replied', 'clicked_not_replied', 'marketing_capped')
+  )
+);
+
+alter table only crm.segments
+add constraint segments_available_after_check
+check (available_after is null or source_bucket is not null);
 
 -- A static segment's frozen membership. Nothing for a dynamic segment --
 -- its membership is always re-evaluated live from crm.segments.criteria.
@@ -127,6 +154,18 @@ begin
   end if;
 
   perform crm.require_permission(v_segment.organization_id, 'broadcasts.create');
+
+  -- [crm] P4-09 part 3: a follow-up group can be renamed, never
+  -- re-filtered -- its empty criteria would otherwise match everyone.
+  if v_segment.source_bucket is not null then
+    if p_criteria is distinct from v_segment.criteria then
+      raise exception 'a follow-up group is a fixed list from a campaign; its conditions cannot be changed'
+        using errcode = '22023';
+    end if;
+    update crm.segments set name = trim(p_name) where id = p_segment_id;
+    return;
+  end if;
+
   perform 1 from crm._filter_contact_rows(v_segment.organization_id, p_criteria) limit 1;
 
   update crm.segments
@@ -181,6 +220,13 @@ begin
 
   if v_segment.type <> 'static' then
     return;
+  end if;
+
+  -- [crm] P4-09 part 3: refreshing a follow-up group would re-run its
+  -- empty criteria and replace the campaign result with every contact.
+  if v_segment.source_bucket is not null then
+    raise exception 'a follow-up group is a fixed list from a campaign and cannot be refreshed'
+      using errcode = '22023';
   end if;
 
   delete from crm.segment_members where segment_id = p_segment_id;
@@ -241,6 +287,72 @@ begin
     order by cc.seq desc
     limit 1
   ) consent on true;
+end;
+$$;
+
+-- [crm] P4-09 part 3: internal. A saved segment's audience size, the way a
+-- campaign will actually see it: a dynamic segment counts its live
+-- criteria (crm.preview_segment_count), a static one counts its frozen
+-- members -- which is what the fan-out really snapshots. Before this, the
+-- cost and tier estimates re-ran a static segment's criteria live, so they
+-- drifted from the snapshot, and for a follow-up group (empty criteria)
+-- they would have counted every contact. Same consent lookup as
+-- crm.preview_segment_count. No grant: called only from
+-- crm.estimate_campaign_cost and crm.estimate_campaign_tier_headroom,
+-- which check broadcasts.create first.
+create function crm._segment_audience_counts(p_segment_id uuid)
+returns table (total_count bigint, opted_in_count bigint)
+language plpgsql
+stable
+security definer
+set search_path to ''
+as $$
+declare
+  v_segment crm.segments;
+begin
+  select * into v_segment from crm.segments where id = p_segment_id;
+  if not found then
+    return query select 0::bigint, 0::bigint;
+    return;
+  end if;
+
+  if v_segment.type = 'dynamic' then
+    return query
+    select p.total_count, p.opted_in_count
+    from crm.preview_segment_count(v_segment.organization_id, v_segment.criteria) p;
+    return;
+  end if;
+
+  return query
+  select
+    count(*),
+    count(*) filter (where consent.status = 'opted_in')
+  from crm.segment_members sm
+  left join lateral (
+    select ca2.service, ca2.address
+    from crm.contact_addresses ca2
+    where ca2.contact_id = sm.contact_id and ca2.organization_id = v_segment.organization_id
+    order by ca2.created_at desc
+    limit 1
+  ) ca on true
+  left join lateral (
+    select conv2.organization_address
+    from public.conversations conv2
+    where conv2.organization_id = v_segment.organization_id
+      and conv2.service = ca.service and conv2.address = ca.address
+    order by conv2.last_inbound_at desc nulls last
+    limit 1
+  ) conv on true
+  left join lateral (
+    select cc.status
+    from crm.contacts_consent cc
+    where cc.organization_id = v_segment.organization_id
+      and cc.organization_address = conv.organization_address
+      and cc.service = ca.service and cc.address = ca.address
+    order by cc.seq desc
+    limit 1
+  ) consent on true
+  where sm.segment_id = p_segment_id;
 end;
 $$;
 

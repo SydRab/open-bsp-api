@@ -2417,37 +2417,54 @@ export type Database = {
       };
       segments: {
         Row: {
+          available_after: string | null;
           created_at: string;
           criteria: NonNullable<Json>;
           id: string;
           name: string;
           organization_id: string;
           refreshed_at: string | null;
+          source_bucket: string | null;
+          source_campaign_id: string | null;
           type: string;
           updated_at: string;
         };
         ComputedFields: never;
         Insert: {
+          available_after?: string | null;
           created_at?: string;
           criteria?: NonNullable<Json>;
           id?: string;
           name: string;
           organization_id: string;
           refreshed_at?: string | null;
+          source_bucket?: string | null;
+          source_campaign_id?: string | null;
           type: string;
           updated_at?: string;
         };
         Update: {
+          available_after?: string | null;
           created_at?: string;
           criteria?: NonNullable<Json>;
           id?: string;
           name?: string;
           organization_id?: string;
           refreshed_at?: string | null;
+          source_bucket?: string | null;
+          source_campaign_id?: string | null;
           type?: string;
           updated_at?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "segments_source_campaign_id_fkey";
+            columns: ["source_campaign_id"];
+            isOneToOne: false;
+            referencedRelation: "campaigns";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       send_rate_buckets: {
         Row: {
@@ -3442,6 +3459,10 @@ export type Database = {
           p_required?: boolean;
           p_type: string;
         };
+        Returns: string;
+      };
+      create_followup_segment: {
+        Args: { p_bucket: string; p_campaign_id: string; p_name?: string };
         Returns: string;
       };
       create_lead_drop_reason: {

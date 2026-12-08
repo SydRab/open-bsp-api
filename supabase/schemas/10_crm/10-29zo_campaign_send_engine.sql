@@ -280,6 +280,17 @@ $$;
 -- like Meta is actively rejecting on a marketing-limit basis right now?
 -- Checked BEFORE each new batch, not after, so a tripped breaker stops the
 -- very next tick rather than one more batch's worth of doomed sends.
+--
+-- [crm] P4-09 part 3: also matches the raw Meta code. Only the synchronous
+-- dispatcher path stamps category 'marketing-limit'; a failure reported
+-- later by the status webhook stores Meta's error as-is ({code, title}),
+-- so before this fix the breaker never fired for the usual 131049 case.
+-- Same three codes _shared/send_policy.ts categorizeMetaErrorCode maps to
+-- marketing-limit: 131049 per-person marketing limit, 131063 marketing
+-- disabled, 131064 limited after template classification violations
+-- (https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes).
+-- The code is read inline (both error shapes, as crm._message_error_code
+-- does) because that helper is defined later, in 10-29zs.
 create function crm._campaign_hitting_marketing_limit(p_campaign_id uuid) returns boolean
 language sql
 stable
@@ -299,6 +310,10 @@ as $$
     and exists (
       select 1 from jsonb_array_elements(coalesce(recent.status -> 'errors', '[]'::jsonb)) e
       where e ->> 'category' = 'marketing-limit'
+        or (case when jsonb_typeof(e -> 'code') = 'number' then (e ->> 'code')::int end)
+          in (131049, 131063, 131064)
+        or (case when jsonb_typeof(e -> 'error' -> 'code') = 'number' then (e -> 'error' ->> 'code')::int end)
+          in (131049, 131063, 131064)
     );
 $$;
 
@@ -321,6 +336,8 @@ declare
   v_body_n int;
   v_contact crm.contacts;
   v_remaining int;
+  v_category text;
+  v_capped text[];
 begin
   if p_campaign.status = 'scheduled' and p_campaign.scheduled_at <= now() then
     -- Inlined, not crm.get_segment_contacts -- that wrapper gates on
@@ -329,6 +346,14 @@ begin
     -- internal query" split crm._filter_contact_rows/preview_segment_count
     -- already establish for exactly this reason.
     select * into v_segment from crm.segments where id = p_campaign.segment_id;
+
+    -- [crm] P4-09 part 3: a "try again after 24h" follow-up group is not
+    -- launched before it unlocks. crm.schedule_campaign already refuses an
+    -- earlier time; this is the backstop. The campaign just stays
+    -- scheduled and a later tick launches it.
+    if v_segment.available_after is not null and v_segment.available_after > now() then
+      return;
+    end if;
 
     if v_segment.type = 'dynamic' then
       insert into crm.campaign_recipients (campaign_id, organization_id, contact_id)
@@ -341,6 +366,40 @@ begin
       from crm.segment_members sm
       where sm.segment_id = v_segment.id
       on conflict (campaign_id, contact_id) do nothing;
+    end if;
+
+    -- [crm] P4-09 part 3: the 24h cooldown backstop, for every MARKETING
+    -- campaign. Anyone whose marketing message from this organization
+    -- failed with Meta 131049 (per-person marketing limit) in the last 24h
+    -- is skipped, visibly, with reason 'marketing_cap_cooldown': Meta asks
+    -- to wait 24h, and resending sooner fails again and hurts the number's
+    -- quality. 131049 only applies to marketing templates, so a utility
+    -- campaign still reaches them. The capped addresses are found once,
+    -- from the last 48h of messages (messages_timestamp_idx).
+    select upper(t.category) into v_category
+    from crm.templates t
+    where t.organization_id = p_campaign.organization_id
+      and t.organization_address = p_campaign.organization_address
+      and t.name = p_campaign.template_name
+      and t.language = p_campaign.template_language;
+
+    if v_category = 'MARKETING' then
+      select array_agg(distinct m.conversation_address) into v_capped
+      from public.messages m
+      where m.organization_id = p_campaign.organization_id
+        and m.service = 'whatsapp'
+        and m.timestamp > now() - interval '48 hours'
+        and jsonb_typeof(m.status -> 'failed') = 'string'
+        and (m.status ->> 'failed')::timestamp with time zone > now() - interval '24 hours'
+        and crm._message_error_code(m.status) = 131049;
+
+      if v_capped is not null then
+        update crm.campaign_recipients cr
+        set status = 'skipped', skip_reason = 'marketing_cap_cooldown', updated_at = now()
+        where cr.campaign_id = p_campaign.id
+          and cr.status = 'queued'
+          and crm._resolve_contact_whatsapp_address(p_campaign.organization_id, cr.contact_id) = any(v_capped);
+      end if;
     end if;
 
     update crm.campaigns set status = 'sending', updated_at = now() where id = p_campaign.id;
@@ -637,7 +696,9 @@ begin
 
   return query
   select
-    (select p.total_count from crm.preview_segment_count(v_campaign.organization_id, s.criteria) p),
+    -- [crm] P4-09 part 3: frozen members for a static segment (see
+    -- crm._segment_audience_counts), not its criteria re-run live.
+    (select p.total_count from crm._segment_audience_counts(s.id) p),
     v_tier,
     case v_tier
       when 'TIER_50' then 50
