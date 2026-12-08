@@ -313,6 +313,68 @@ export type SignupPayload = {
   verify_token?: string;
 };
 
+// [crm] Pre-pilot hardening: the "save the number, then its token" step,
+// pulled out of performEmbeddedSignup so a test can prove every newly
+// connected number gets its token in Vault (never in extra) -- there is no
+// platform-token fallback any more, so a number saved without one could not
+// send at all. If storing the token fails, the number is left disconnected
+// rather than "connected" with no token.
+export async function persistConnectedNumber(
+  client: ReturnType<typeof createClient>,
+  args: {
+    address: string;
+    organization_id: string;
+    agent_id: string | null;
+    access_token: string;
+    extra: WhatsAppOrganizationAddressExtra;
+  },
+) {
+  const { data, error } = await client
+    .from("organizations_addresses")
+    .upsert({
+      service: "whatsapp",
+      address: args.address,
+      organization_id: args.organization_id,
+      agent_id: args.agent_id,
+      status: "connected",
+      extra: args.extra,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    throw new HTTPException(500, {
+      message: "Could not persist phone number data",
+      cause: error,
+    });
+  }
+
+  // The token itself goes to Vault, not into the row above -- see
+  // _shared/whatsapp_credentials.ts.
+  try {
+    await setWhatsAppAccessToken(
+      client,
+      args.organization_id,
+      args.address,
+      args.access_token,
+    );
+  } catch (cause) {
+    await client
+      .from("organizations_addresses")
+      .update({ status: "disconnected" })
+      .eq("organization_id", args.organization_id)
+      .eq("service", "whatsapp")
+      .eq("address", args.address);
+
+    throw new HTTPException(500, {
+      message: "Could not store the WhatsApp access token",
+      cause,
+    });
+  }
+
+  return data;
+}
+
 export async function performEmbeddedSignup(
   client: ReturnType<typeof createClient>,
   payload: SignupPayload,
@@ -427,47 +489,26 @@ export async function performEmbeddedSignup(
   );
 
   log.info("Persisting phone number data", ctx);
-  const { data, error } = await client
-    .from("organizations_addresses")
-    .upsert({
-      service: "whatsapp",
-      address: payload.phone_number_id,
-      organization_id: payload.organization_id,
-      agent_id: payload.agent_id ?? null,
-      status: "connected",
-      extra: {
-        waba_id: payload.waba_id,
-        business_id: payload.business_id,
-        flow_type: payload.flow_type,
-        phone_number: normalizePhoneNumber(phone_number.display_phone_number),
-        verified_name: phone_number.verified_name,
-        callback_url: payload.callback_url || null,
-        verify_token: payload.verify_token || null,
-        is_mock: app_id === MOCK_APP_ID,
-        // [crm] P2-03: the actually-resolved app id (not payload.application_id,
-        // which may be absent and default to the first pipe-list entry) --
-        // needed later to debug this token with the matching app secret.
-        application_id: app_id,
-      },
-    })
-    .select()
-    .single();
-
-  if (error) {
-    throw new HTTPException(500, {
-      message: "Could not persist phone number data",
-      cause: error,
-    });
-  }
-
-  // The token itself goes to Vault, not into the row above -- see
-  // _shared/whatsapp_credentials.ts.
-  await setWhatsAppAccessToken(
-    client,
-    payload.organization_id,
-    payload.phone_number_id,
-    business_access_token,
-  );
+  const data = await persistConnectedNumber(client, {
+    address: payload.phone_number_id,
+    organization_id: payload.organization_id,
+    agent_id: payload.agent_id ?? null,
+    access_token: business_access_token,
+    extra: {
+      waba_id: payload.waba_id,
+      business_id: payload.business_id,
+      flow_type: payload.flow_type,
+      phone_number: normalizePhoneNumber(phone_number.display_phone_number),
+      verified_name: phone_number.verified_name,
+      callback_url: payload.callback_url || null,
+      verify_token: payload.verify_token || null,
+      is_mock: app_id === MOCK_APP_ID,
+      // [crm] P2-03: the actually-resolved app id (not payload.application_id,
+      // which may be absent and default to the first pipe-list entry) --
+      // needed later to debug this token with the matching app secret.
+      application_id: app_id,
+    },
+  });
 
   log.info("Account connected", ctx);
 

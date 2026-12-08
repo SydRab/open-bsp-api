@@ -413,6 +413,18 @@ begin
     return;
   end if;
 
+  -- [crm] Pre-pilot hardening: no platform-token fallback, so a number
+  -- without its own stored token cannot send. Pause before releasing a
+  -- single message (after launch, so the audience is already frozen and
+  -- Resume continues normally once the number is reconnected) and alert
+  -- the owners (deduped to once a day).
+  if not crm._whatsapp_address_has_token(p_campaign.organization_id, p_campaign.organization_address) then
+    perform crm.handle_whatsapp_credentials_missing(
+      p_campaign.organization_id, p_campaign.organization_address
+    );
+    return;
+  end if;
+
   if crm._campaign_hitting_marketing_limit(p_campaign.id) then
     update crm.campaigns set status = 'paused', updated_at = now() where id = p_campaign.id;
     perform crm.write_audit(

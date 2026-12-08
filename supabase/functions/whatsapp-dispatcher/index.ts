@@ -15,7 +15,11 @@ import { downloadFromStorage } from "../_shared/media.ts";
 import { commitDispatchedMessage } from "../_shared/dispatch.ts";
 import { Json } from "../_shared/db_types.ts";
 import { markdownToWhatsApp } from "../_shared/markdown.ts";
-import { getWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
+import {
+  getWhatsAppAccessToken,
+  MissingWhatsAppCredentialsError,
+} from "../_shared/whatsapp_credentials.ts";
+import { handleMissingCredentials } from "../_shared/crm_missing_credentials.ts";
 import {
   categorizeMetaErrorCode,
   checkSendPolicy,
@@ -460,11 +464,26 @@ Deno.serve(async (req) => {
   }
 
   // [crm] P2-02: the token lives in Supabase Vault, not in extra.
-  const access_token = await getWhatsAppAccessToken(
-    client,
-    message.organization_id,
-    message.organization_address,
-  );
+  // [crm] Pre-pilot hardening: no platform-token fallback. A number without
+  // its own token fails this send cleanly (_shared/crm_missing_credentials.ts).
+  let access_token: string;
+  try {
+    access_token = await getWhatsAppAccessToken(
+      client,
+      message.organization_id,
+      message.organization_address,
+    );
+  } catch (error) {
+    if (!(error instanceof MissingWhatsAppCredentialsError)) throw error;
+
+    // A contact's own row only asks for a read receipt or typing
+    // indicator: nothing to fail and nothing to alert about.
+    if (message.sender_address === null) {
+      await handleMissingCredentials(client, message);
+    }
+
+    return new Response();
+  }
 
   let to: string | undefined;
   let recipient: string | undefined;

@@ -505,7 +505,9 @@ secrets. You can set these up in two ways:
 #### Secrets
 
 - **META_SYSTEM_USER_ID**
-- **META_SYSTEM_USER_ACCESS_TOKEN**
+- **META_SYSTEM_USER_ACCESS_TOKEN** ([crm] no longer read by any function: there
+  is no platform-token fallback. Store it per number with
+  `crm.set_whatsapp_access_token` if you use it for the test number)
 - **META_APP_ID**
 - **META_APP_SECRET**
 - **WHATSAPP_VERIFY_TOKEN**
@@ -718,11 +720,10 @@ insert into public.organizations_addresses (
 
 > The access token lives in Supabase Vault, not in `extra` (`extra` has no
 > column-level RLS, so a raw token there would be readable by any tenant member
-> with row access). If `META_SYSTEM_USER_ACCESS_TOKEN` already covers this
-> number (true for the test number from Step 5 — it's the same system user token
-> from Step 2), no further action is needed; that's the fallback used when a row
-> has no token of its own. For a number that needs its own token, set it once
-> the row above exists:
+> with row access). There is **no platform-token fallback**: every number,
+> including the test number from Step 5, must have its own token stored once the
+> row above exists, or its sends fail with "credentials_missing" and the owners
+> are alerted:
 >
 > ```sql
 > select crm.set_whatsapp_access_token(
@@ -759,9 +760,10 @@ mock path:
 For real inbound/outbound messaging without running Embedded Signup at all (e.g.
 to test P2-01's webhook processing, or templates), use the **test number** from
 Step 5 above instead: register it with the SQL in "For any number you add",
-point `META_SYSTEM_USER_ACCESS_TOKEN` at the test number's generated access
-token, and send it a real message through the Meta API Setup page's **Send
-message** button to activate it for receiving.
+store the test number's generated access token for it with
+`crm.set_whatsapp_access_token` (there is no platform-token fallback), and send
+it a real message through the Meta API Setup page's **Send message** button to
+activate it for receiving.
 
 </details>
 

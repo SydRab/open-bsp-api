@@ -300,3 +300,8 @@ grant execute on function crm.get_features(uuid) to anon, authenticated;
 -- except is_platform_admin, which the UI also calls directly to decide
 -- whether to show the console at all (self-check only; see its own guard).
 grant execute on function crm.is_platform_admin(uuid) to anon, authenticated;
+
+-- Pre-pilot hardening (10-29zt). crm.handle_whatsapp_credentials_missing
+-- and crm._whatsapp_address_has_token are service-role only (the
+-- dispatcher, token health, the campaign sweep): no grant beyond the
+-- blanket service_role baseline above.

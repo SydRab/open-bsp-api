@@ -16,7 +16,7 @@ import type {
   WhatsAppOrganizationAddressExtra,
 } from "../_shared/supabase.ts";
 import { isQualityDegraded } from "../_shared/number_health.ts";
-import { getWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
+import { findWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
 import { getPhoneNumber } from "./embedded_signup.ts";
 
 type Client = ReturnType<typeof createClient>;
@@ -45,7 +45,7 @@ export async function checkNumberQuality(client: Client) {
       continue;
     }
 
-    const access_token = await getWhatsAppAccessToken(
+    const access_token = await findWhatsAppAccessToken(
       client,
       row.organization_id,
       row.address,

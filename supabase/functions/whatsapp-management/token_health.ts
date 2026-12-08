@@ -12,7 +12,7 @@ import type {
   createClient,
   WhatsAppOrganizationAddressExtra,
 } from "../_shared/supabase.ts";
-import { getWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
+import { findWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
 
 const API_VERSION = "v24.0";
 const APP_ID = Deno.env.get("META_APP_ID");
@@ -109,14 +109,36 @@ export async function checkTokenHealth(client: Client) {
       continue;
     }
 
-    const access_token = await getWhatsAppAccessToken(
+    const access_token = await findWhatsAppAccessToken(
       client,
       row.organization_id,
       row.address,
     );
 
     if (!access_token) {
-      skipped++;
+      // [crm] Pre-pilot hardening: with the platform-token fallback gone, a
+      // connected number with no stored token cannot send at all -- flag it
+      // for reconnecting and alert the owners (deduped to once a day by
+      // crm.handle_whatsapp_credentials_missing).
+      flagged++;
+
+      await client
+        .from("organizations_addresses")
+        .update({
+          extra: {
+            token_checked_at: new Date(now).toISOString(),
+            needs_reauth: new Date(now).toISOString(),
+          },
+        })
+        .eq("organization_id", row.organization_id)
+        .eq("address", row.address)
+        .throwOnError();
+
+      await client.schema("crm").rpc("handle_whatsapp_credentials_missing", {
+        p_organization_id: row.organization_id,
+        p_address: row.address,
+      }).throwOnError();
+
       continue;
     }
 

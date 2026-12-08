@@ -25,6 +25,8 @@ select tests.create_org('other-owner@test.local', 'Other Academy') as other_org 
 select tests.as_postgres();
 insert into public.organizations_addresses (organization_id, service, address, status)
 values (:'org', 'whatsapp', '910000000000', 'connected');
+-- Pre-pilot hardening: the campaign sweep pauses a number with no stored token.
+select crm.set_whatsapp_access_token(:'org', '910000000000', 'test-token');
 
 select tests.as_service();
 insert into crm.templates (

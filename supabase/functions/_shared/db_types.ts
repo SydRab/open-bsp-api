@@ -3169,6 +3169,7 @@ export type Database = {
         Returns: string;
       };
       _message_error_code: { Args: { p_status: Json }; Returns: number };
+      _move_legacy_whatsapp_tokens_to_vault: { Args: never; Returns: number };
       _next_qualification_question: {
         Args: { p_contact_id: string; p_organization_id: string };
         Returns: {
@@ -3281,6 +3282,10 @@ export type Database = {
       _validate_campaign_variable_mapping: {
         Args: { p_components: Json; p_mapping: Json; p_organization_id: string };
         Returns: undefined;
+      };
+      _whatsapp_address_has_token: {
+        Args: { p_address: string; p_organization_id: string };
+        Returns: boolean;
       };
       admin_get_audit_log: {
         Args: {
@@ -3841,6 +3846,10 @@ export type Database = {
       grant_support_access: {
         Args: { p_admin_id: string; p_hours?: number; p_organization_id: string; p_reason: string };
         Returns: string;
+      };
+      handle_whatsapp_credentials_missing: {
+        Args: { p_address: string; p_message_id?: string; p_organization_id: string };
+        Returns: undefined;
       };
       has_active_support_access: {
         Args: { p_admin_id: string; p_organization_id: string };
