@@ -23,9 +23,15 @@ select tests.create_org('other.owner@test.local', 'Other Academy') as other \gse
 select tests.add_member(:'org', 'admin@test.local', 'admin') as admin_agent \gset
 select tests.add_member(:'org', 'rep@test.local', 'sales_rep') as rep \gset
 
+-- Pre-pilot hardening: ai_agents ships killed (10-29zv). This file tests tier
+-- and override resolution with it, so the switch is lifted here (the kill
+-- switch itself is tested further down and in crm_50).
+select tests.as_postgres();
+select tests.lift_kill_switch('ai_agents');
+
 -- Catalog ----------------------------------------------------------------------------
 
-select is((select count(*)::int from crm.features), 11, 'the catalog has the eleven modules');
+select is((select count(*)::int from crm.features), 17, 'the catalog has the eleven modules plus the six pre-pilot hardening keys');
 select is(
   (select label from crm.features where key = 'ai_agents'),
   'AI agents',
@@ -186,9 +192,17 @@ select throws_ok(
 );
 
 select tests.as_postgres();
+-- Pre-pilot hardening: API keys ship switched off; this test exercises them.
+select tests.lift_kill_switch('api_keys');
+-- The org is on Free here and API keys map to Pro, so move it to Pro for
+-- this one check (no override, which would show in the audit test below).
+select tier_id as tier_before_key from billing.subscriptions where organization_id = :'org' \gset
+update billing.subscriptions set tier_id = 'pro' where organization_id = :'org';
 insert into public.api_keys (organization_id, key, role, name) values (:'org', 'feature-key', 'member', 'k');
 select tests.as_api_key('feature-key');
 select ok(crm.has_feature(:'org', 'inbox'), 'an API key integration can resolve features for its own org');
+select tests.as_postgres();
+update billing.subscriptions set tier_id = :'tier_before_key' where organization_id = :'org';
 
 -- Module gating on settings (crm.set_setting, P1-04) ------------------------------------
 

@@ -95,10 +95,24 @@ language plpgsql
 as $$
 declare
   v_id uuid := gen_random_uuid();
+  v_user uuid;
+  v_was_admin boolean;
 begin
+  -- Pre-pilot hardening: only platform admins may create organizations
+  -- (10-29zv). The creator is made a platform admin for the insert only, so
+  -- the upstream "creator becomes owner" path still runs as that user.
+  perform tests.as_postgres();
+  select id into v_user from auth.users where email = p_owner_email;
+  select exists (select 1 from crm.platform_admins where user_id = v_user) into v_was_admin;
+  if not v_was_admin then
+    insert into crm.platform_admins (user_id) values (v_user);
+  end if;
   perform tests.as_user(p_owner_email);
   insert into public.organizations (id, name) values (v_id, p_name);
   perform tests.as_postgres();
+  if not v_was_admin then
+    delete from crm.platform_admins where user_id = v_user;
+  end if;
   -- Test orgs land on Free by billing.initialize_subscription; most of this
   -- suite is not testing seat/usage caps (P1-09's own test does, deliberately,
   -- without this helper), so put them on Pro (no billing.tiers_products rows
@@ -144,3 +158,13 @@ as $$
 $$;
 
 grant execute on all functions in schema tests to anon, authenticated, service_role;
+
+-- Pre-pilot hardening (10-29zv): several inherited features ship with their
+-- platform kill switch on. Tests that exercise those features lift it
+-- inside their own transaction (rolled back at the end of the file).
+create or replace function tests.lift_kill_switch(p_feature_key text)
+returns void
+language sql
+as $$
+  update crm.features set kill_switch = false where key = p_feature_key;
+$$;

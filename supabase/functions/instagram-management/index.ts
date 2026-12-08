@@ -1,3 +1,7 @@
+import {
+  crmFeatureKilled,
+  FEATURE_UNAVAILABLE_MESSAGE,
+} from "../_shared/crm_features.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Hono } from "@hono/hono";
 import { cors } from "jsr:@hono/hono/cors";
@@ -64,6 +68,26 @@ app.onError((err, c) => {
 
   log.error(`Unhandled error on ${c.req.method} ${c.req.path}`, err);
   return c.json({ message: "Internal Server Error" }, 500);
+});
+
+// [crm] Pre-pilot hardening: Instagram is switched off (crm_features.ts).
+// Connecting is refused here while the platform kill switch is on; the
+// database also refuses a connected Instagram address for any organization
+// without the feature (10-29zv). Token refresh, deauthorize and data
+// deletion keep working.
+const CRM_INSTAGRAM_CONNECT_SUFFIXES = [
+  "/authorize-url",
+  "/signup",
+  "/onboard",
+];
+app.use("*", async (c, next) => {
+  if (
+    CRM_INSTAGRAM_CONNECT_SUFFIXES.some((s) => c.req.path.endsWith(s)) &&
+    await crmFeatureKilled("instagram")
+  ) {
+    return c.json({ message: FEATURE_UNAVAILABLE_MESSAGE }, 403);
+  }
+  await next();
 });
 
 // Validate user or API key (skipped for the public routes above).

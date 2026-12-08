@@ -21,6 +21,14 @@ begin
       using errcode = 'P0001',
             hint = 'Only the official WhatsApp Cloud API is supported.';
   end if;
+  -- [crm] Pre-pilot hardening part 3: Instagram needs its feature
+  -- (kill switch / plan, 10-29zv).
+  if new.service = 'instagram'::public.service
+     and new.status = 'connected'
+     and not crm._feature_enabled(new.organization_id, 'instagram') then
+    raise exception 'Instagram is not available for this organization'
+      using errcode = 'P0001';
+  end if;
   return new;
 end;
 $$;

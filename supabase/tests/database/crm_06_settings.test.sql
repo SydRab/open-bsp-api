@@ -350,6 +350,8 @@ select is_empty(
 );
 
 select tests.as_postgres();
+-- Pre-pilot hardening: API keys ship switched off; this test exercises them.
+select tests.lift_kill_switch('api_keys');
 insert into public.api_keys (organization_id, key, role, name) values (:'org', 'settings-key', 'member', 'k');
 select tests.as_api_key('settings-key');
 select is(

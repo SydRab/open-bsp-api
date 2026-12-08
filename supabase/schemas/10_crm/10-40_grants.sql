@@ -308,3 +308,8 @@ grant execute on function crm.is_platform_admin(uuid) to anon, authenticated;
 
 -- Pre-pilot hardening (10-29zu). crm.block_disabled_channel_addresses and
 -- crm.fail_disabled_channel_messages are trigger functions: no grant.
+
+-- Pre-pilot hardening (10-29zv). crm._feature_enabled runs inside RLS
+-- policies, triggers and service-role edge functions, so every role that
+-- can reach those needs it.
+grant execute on function crm._feature_enabled(uuid, text) to anon, authenticated;

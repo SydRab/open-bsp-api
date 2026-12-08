@@ -264,6 +264,8 @@ select ok(not crm.needs_mfa_step_up(:'org'), 'a non-member needs no step-up (the
 -- API keys ------------------------------------------------------------------------------
 
 select tests.as_postgres();
+-- Pre-pilot hardening: API keys ship switched off; this test exercises them.
+select tests.lift_kill_switch('api_keys');
 insert into public.api_keys (organization_id, key, role, name) values (:'org', 'member-key', 'member', 'k');
 select tests.as_api_key('member-key');
 select ok(crm.has_permission(:'org', 'messages.send'), 'a member-tier API key keeps upstream send access');

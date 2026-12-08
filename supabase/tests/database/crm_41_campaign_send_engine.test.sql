@@ -22,6 +22,9 @@ select tests.as_user('owner@test.local');
 select tests.add_member(:'org', 'rep@test.local', 'sales_rep') as rep_agent \gset
 
 select tests.as_postgres();
+-- Pre-pilot hardening: Instagram ships switched off; this test needs a
+-- connected Instagram address as a non-WhatsApp sender.
+select tests.lift_kill_switch('instagram');
 insert into public.organizations_addresses (organization_id, service, address, status)
 values
   (:'org', 'whatsapp', '910000000000', 'connected'),

@@ -1,3 +1,4 @@
+import { crmFeatureEnabled } from "../_shared/crm_features.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import * as log from "../_shared/logger.ts";
 import { corsHeaders } from "../_shared/cors.ts";
@@ -145,6 +146,11 @@ Deno.serve(async (req) => {
   const client = createUnsecureClient();
 
   const incoming = ((await req.json()) as WebhookPayload<MessageRow>).record!;
+
+  // [crm] Pre-pilot hardening: AI agents are switched off (crm_features.ts).
+  if (!(await crmFeatureEnabled(incoming.organization_id, "ai_agents"))) {
+    return new Response();
+  }
 
   // RETRIEVE CONVERSATION + ORGANIZATION + AGENTS (via organization, one-hop join)
 

@@ -647,6 +647,8 @@ begin
     where new.organization_id = w.organization_id
       and w.table_name = tg_table_name::public.webhook_table
       and lower(tg_op)::public.webhook_operation = any(w.operations)
+      -- [crm] Pre-pilot hardening: webhooks need their feature (10-29zv).
+      and crm._feature_enabled(w.organization_id, 'webhooks')
     limit 3
   loop
     -- prepare headers

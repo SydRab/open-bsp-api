@@ -5,6 +5,10 @@
 //    RFC 9728 protected-resource metadata below.
 //  • Servers/chatbots: an org API key, in the `api-key` header or (legacy)
 //    as the Authorization bearer token.
+import {
+  crmFeatureEnabled,
+  FEATURE_UNAVAILABLE_MESSAGE,
+} from "../_shared/crm_features.ts";
 import { Hono } from "@hono/hono";
 import { cors } from "jsr:@hono/hono/cors";
 import { McpServer } from "npm:@modelcontextprotocol/sdk@1.25.3/server/mcp.js";
@@ -111,6 +115,12 @@ app.use("*", async (c, next) => {
       c.set("orgId", agents[0].organization_id);
     } else {
       return unauthorized("Missing credentials");
+    }
+
+    // [crm] Pre-pilot hardening: MCP access is switched off
+    // (crm_features.ts) unless the platform enables it for this org.
+    if (!(await crmFeatureEnabled(c.get("orgId"), "mcp_access"))) {
+      return c.json({ error: FEATURE_UNAVAILABLE_MESSAGE }, 403);
     }
 
     // Parse allowed headers

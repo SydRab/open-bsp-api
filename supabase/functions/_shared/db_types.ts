@@ -3125,6 +3125,10 @@ export type Database = {
         Args: { p_contact_id: string; p_organization_id: string; p_source: string };
         Returns: string;
       };
+      _feature_enabled: {
+        Args: { p_feature_key: string; p_organization_id: string };
+        Returns: boolean;
+      };
       _fan_out_campaign_batch: {
         Args: {
           p_campaign: Omit<

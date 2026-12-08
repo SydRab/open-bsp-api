@@ -22,10 +22,13 @@ site_url = "http://localhost:5173"
 # functions but not this config — enable the OAuth server in PROD via the
 # dashboard (Authentication > OAuth Server) or a one-time `supabase config
 # push`.
+# [crm] Pre-pilot hardening (2026-12-08): MCP access is switched off
+# (mcp_access kill switch), so the OAuth server is off too. Turn it off in
+# PROD in the dashboard as well (SYSTEM_BLUEPRINT §8 launch checklist).
 [auth.oauth_server]
-enabled = true
+enabled = false
 authorization_url_path = "/oauth/consent"
-allow_dynamic_registration = true
+allow_dynamic_registration = false
 
 # [crm] TOTP 2FA (P1-11): off by default in Supabase Auth. CI does not deploy
 # this config — enable the same in the dashboard (Authentication > Providers

@@ -66,6 +66,8 @@ begin
       where p.organization_id = a.organization_id
         and p.status <> 'active'
     )
+    -- [crm] Pre-pilot hardening: API keys need their feature (10-29zv).
+    and crm._feature_enabled(a.organization_id, 'api_keys')
     and (
       case (a.role::text)
         when 'owner' then 3
