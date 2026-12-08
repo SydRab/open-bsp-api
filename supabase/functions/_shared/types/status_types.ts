@@ -15,6 +15,12 @@ type PricingCategory =
 
 type PricingType = "regular" | "free_customer_service" | "free_entry_point";
 
+export type WebhookPricing = {
+  pricing_model: "PMP";
+  category: PricingCategory;
+  type: PricingType;
+};
+
 /** STATUS
  *
  * 1. Sent messages
@@ -38,12 +44,8 @@ export type WebhookStatus = {
   recipient_participant_id?: string; // Only included if message sent to a group
   recipient_identity_key_hash?: string; // Only included if identity change check enabled
   biz_opaque_callback_data?: string; // Only included if message sent with biz_opaque_callback_data
-  pricing?: {
-    // Only included with sent status, and one of either delivered or read status
-    pricing_model: "PMP";
-    category: PricingCategory;
-    type: PricingType;
-  };
+  // Only included with sent status, and one of either delivered or read status
+  pricing?: WebhookPricing;
   errors?: WebhookError[]; // Only included if failure to send or deliver message
 };
 
@@ -89,6 +91,7 @@ export type OutgoingStatus = {
   preprocessing?: string;
   preprocessed?: string;
   errors?: WebhookError[];
+  pricing?: WebhookPricing; // [crm] P4-09: kept for campaign actual cost
 };
 
 export type EndpointStatus = {

@@ -4,7 +4,10 @@
 project_id = "open-bsp-api"
 
 [api]
-schemas = ["public", "storage", "billing"]
+schemas = ["public", "storage", "billing", "crm"]
+
+[experimental.webhooks]
+enabled = true
 
 # Auth. site_url is the frontend origin; it + the OAuth authorization path form
 # the consent UI URL the native OAuth server redirects to. In prod, Site URL is
@@ -19,10 +22,34 @@ site_url = "http://localhost:5173"
 # functions but not this config — enable the OAuth server in PROD via the
 # dashboard (Authentication > OAuth Server) or a one-time `supabase config
 # push`.
+# [crm] Pre-pilot hardening (2026-12-08): MCP access is switched off
+# (mcp_access kill switch), so the OAuth server is off too. Turn it off in
+# PROD in the dashboard as well (SYSTEM_BLUEPRINT §8 launch checklist).
 [auth.oauth_server]
-enabled = true
+enabled = false
 authorization_url_path = "/oauth/consent"
-allow_dynamic_registration = true
+allow_dynamic_registration = false
+
+# [crm] TOTP 2FA (P1-11): off by default in Supabase Auth. CI does not deploy
+# this config — enable the same in the dashboard (Authentication > Providers
+# > Multi-Factor Authentication) for staging/production, or `supabase config
+# push`, before P1-11 ships anywhere real.
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+# [crm] Email templates (P1-03): links go to the app's /auth/confirm page with
+# a token hash instead of /auth/v1/verify, whose fragment tokens the UI's PKCE
+# client rejects. CI does not deploy this config: paste the same templates in
+# the dashboard (Authentication > Email Templates).
+# https://supabase.com/docs/guides/local-development/customizing-email-templates
+[auth.email.template.invite]
+subject = "You've been invited"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.magic_link]
+subject = "Your sign-in link"
+content_path = "./supabase/templates/magic_link.html"
 
 [functions.whatsapp-webhook]
 verify_jwt = false
@@ -33,6 +60,11 @@ entrypoint = "./functions/whatsapp-webhook/index.ts"
 verify_jwt = false
 import_map = "./functions/deno.json"
 entrypoint = "./functions/instagram-webhook/index.ts"
+
+[functions.crm-link-redirect]
+verify_jwt = false
+import_map = "./functions/deno.json"
+entrypoint = "./functions/crm-link-redirect/index.ts"
 
 [functions.whatsapp-management]
 verify_jwt = false
@@ -58,6 +90,22 @@ entrypoint = "./functions/agent-client/index.ts"
 verify_jwt = false
 import_map = "./functions/deno.json"
 entrypoint = "./functions/whatsapp-dispatcher/index.ts"
+
+# [crm] P2-01: processes crm.webhook_events rows asynchronously. Invoked by
+# pg_cron (process-pending-webhook-events), never by Meta directly — same
+# verify_jwt=false + manual service-role bearer check as whatsapp-dispatcher.
+[functions.whatsapp-webhook-processor]
+verify_jwt = false
+import_map = "./functions/deno.json"
+entrypoint = "./functions/whatsapp-webhook-processor/index.ts"
+
+# [crm] P3-09: sends crm.outbox_events rows to Meta's Conversions API for
+# Business Messaging. Invoked by pg_cron (process-pending-outbox-events) —
+# same verify_jwt=false + manual service-role bearer check.
+[functions.crm-conversion-sender]
+verify_jwt = false
+import_map = "./functions/deno.json"
+entrypoint = "./functions/crm-conversion-sender/index.ts"
 
 # Connector services deploy the generic webhook/dispatcher under their own
 # slug (the dispatcher trigger routes by `/{service}-dispatcher`); the
@@ -106,3 +154,19 @@ entrypoint = "./functions/slack-webhook/index.ts"
 verify_jwt = false
 import_map = "./functions/deno.json"
 entrypoint = "./functions/slack-dispatcher/index.ts"
+
+# [crm] Invitations with a crm role (P1-03). JWT required: the invitation is
+# created as the caller so the database enforces who may invite whom.
+[functions.crm-invitations]
+verify_jwt = true
+import_map = "./functions/deno.json"
+entrypoint = "./functions/crm-invitations/index.ts"
+
+# P1-10: the super-admin console's one endpoint. Every request carries a
+# user JWT (verify_jwt catches a missing/invalid one before the function
+# even runs); the function itself checks crm.is_platform_admin() on that
+# caller before using the service role for anything.
+[functions.crm-admin]
+verify_jwt = true
+import_map = "./functions/deno.json"
+entrypoint = "./functions/crm-admin/index.ts"

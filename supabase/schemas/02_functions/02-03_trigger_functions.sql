@@ -60,6 +60,47 @@ begin
 end;
 $$;
 
+-- [crm] P2-05: denormalizes conversations.last_inbound_at off contact-authored
+-- messages (03-05 arms this only when sender_address is not null) for the
+-- outbound send gate's 24h window check. security definer + bypassing RLS,
+-- same reasoning as after_insert_on_organizations above: inbound rows are
+-- written by the webhook processor (service role already), but the
+-- conversation row's own UPDATE policy set should not gate a system fact
+-- that isn't user-editable content.
+create function public.update_conversation_last_inbound_at() returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $$
+begin
+  update public.conversations
+  set last_inbound_at = new.timestamp
+  where id = new.conversation_id
+    and (last_inbound_at is null or last_inbound_at < new.timestamp);
+
+  return new;
+end;
+$$;
+
+-- [crm] P3-01: denormalizes conversations.referral off the inbound message
+-- that carried a Click-to-WhatsApp referral object (03-05 arms this only
+-- when the message actually has one). Deliberately no out-of-order guard,
+-- unlike last_inbound_at above -- see the column's own comment in
+-- 03-03_conversations.sql for why that's an acceptable simplification here.
+create function public.update_conversation_referral() returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $$
+begin
+  update public.conversations
+  set referral = new.content->'referral'
+  where id = new.conversation_id;
+
+  return new;
+end;
+$$;
+
 -- A deletion the deleted can undo is not a deletion. `members can update
 -- themselves` is keyed on user_id = auth.uid() alone, so a removed member
 -- reaches their own row and could otherwise clear deleted_at and restore every
@@ -606,6 +647,8 @@ begin
     where new.organization_id = w.organization_id
       and w.table_name = tg_table_name::public.webhook_table
       and lower(tg_op)::public.webhook_operation = any(w.operations)
+      -- [crm] Pre-pilot hardening: webhooks need their feature (10-29zv).
+      and crm._feature_enabled(w.organization_id, 'webhooks')
     limit 3
   loop
     -- prepare headers
@@ -631,6 +674,83 @@ begin
       ),
       headers := headers
     );
+  end loop;
+
+  return new;
+end;
+$$;
+
+-- [crm] P2-08: forward-only status. Runs after set_status's merge_update
+-- (trigger name sorts after 'set_status' -- same 'z_' late-ordering
+-- convention as z_notify_webhook_messages), so it sees the ALREADY-MERGED
+-- NEW.status and only has to strip regressions, not redo the merge.
+--
+-- Async, cron-batched webhook processing (P2-01) means status events for
+-- the same message can be applied out of the order Meta's own timeline
+-- implies -- a "sent" event sitting in one batch can be processed after a
+-- "delivered"/"read" from a later batch already landed. Without this, a
+-- stale low-rank event would ADD its key to the status object and
+-- MessageStatusUtils.ts's getHighestStatus (which always shows the
+-- highest-ranked key PRESENT, scanning this exact same order) would flip
+-- the UI backwards -- most visibly, a stale "failed" replay landing on an
+-- already-delivered message would show a red X over what the recipient
+-- actually received.
+--
+-- Only NEWLY ADDED keys are checked (not already in OLD.status): a
+-- re-merge of a key's own value (e.g. errors refreshing on a retry) is not
+-- a regression, it is the same rung restating itself. "errors" and the
+-- held_* keys (_shared/send_policy.ts's quiet-hours/pacing holds) are
+-- intentionally absent from the rank map: they are side-channel/retry
+-- bookkeeping, not progress rungs, and must always be free to update.
+--
+-- "failed" is handled separately from the ladder, not given a rank in it:
+-- MessageStatusUtils.ts's getHighestStatus ranks it ABOVE delivered/read so
+-- a real failure is never hidden behind an earlier success -- but that same
+-- ranking would make a naive rank comparison let a stale "failed" replay
+-- OVERWRITE a confirmed delivery, exactly the regression this trigger
+-- exists to stop. The real rule is narrower: a newly-introduced "failed"
+-- is dropped only once "delivered" or "read" is already recorded (Meta
+-- does not walk back a genuine delivery for the same WAMID); failing from
+-- pending/accepted/sent -- the common, legitimate case -- is untouched.
+create function public.enforce_forward_only_status() returns trigger
+language plpgsql
+as $$
+declare
+  rank_of jsonb := '{
+    "pending": 0,
+    "held_for_quality_assessment": 1,
+    "accepted": 2,
+    "sent": 3,
+    "delivered": 4,
+    "read": 5
+  }'::jsonb;
+  highest_rank int := -1;
+  new_rank int;
+  key text;
+begin
+  if old.status is null or new.status is null then
+    return new;
+  end if;
+
+  for key in select jsonb_object_keys(old.status) loop
+    if rank_of ? key and (rank_of ->> key)::int > highest_rank then
+      highest_rank := (rank_of ->> key)::int;
+    end if;
+  end loop;
+
+  if new.status ? 'failed' and not (old.status ? 'failed')
+    and (old.status ? 'delivered' or old.status ? 'read') then
+    new.status := new.status - 'failed';
+  end if;
+
+  for key in select jsonb_object_keys(new.status) loop
+    new_rank := (rank_of ->> key)::int;
+
+    if new_rank is not null
+      and new_rank < highest_rank
+      and not (old.status ? key) then
+      new.status := new.status - key;
+    end if;
   end loop;
 
   return new;

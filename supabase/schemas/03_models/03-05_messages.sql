@@ -217,6 +217,27 @@ on public.messages
 for each row
 execute function public.notify_webhook();
 
+-- [crm] P2-05: keeps conversations.last_inbound_at current for the outbound
+-- send gate's window check. Only contact-authored rows move it, and only
+-- forward -- out-of-order webhook delivery (a real possibility; see
+-- preserve_conversation_addressing above) must not walk the window
+-- backwards and falsely close it.
+create trigger update_conversation_last_inbound_at
+after insert
+on public.messages
+for each row
+when (new.sender_address is not null)
+execute function public.update_conversation_last_inbound_at();
+
+-- [crm] P3-01: only a genuinely referral-carrying inbound message arms
+-- this -- most never do.
+create trigger update_conversation_referral
+after insert
+on public.messages
+for each row
+when (new.sender_address is not null and new.content->'referral' is not null)
+execute function public.update_conversation_referral();
+
 -- Addressing is set (and validated against the conversation) at insert and
 -- frozen here; updates only fill sender_address once and merge content/status.
 create trigger preserve_addressing
@@ -242,6 +263,18 @@ when (
   new.status is not null
 )
 execute function public.merge_update('status');
+
+-- [crm] P2-08: must run AFTER set_status's merge (name sorts after
+-- 'set_status', same convention z_notify_webhook_messages uses for
+-- last-in-order) so it inspects the merged result, not the raw patch.
+create trigger z_enforce_forward_only_status
+before update
+on public.messages
+for each row
+when (
+  new.status is not null
+)
+execute function public.enforce_forward_only_status();
 
 create trigger set_updated_at
 before update

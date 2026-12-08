@@ -12,6 +12,7 @@
 // external_id is stamped as `${team}:${channel}:${ts}` — the same format the
 // webhook uses — so the echo Slack sends back merges into this row (or, if
 // the echo lands first, commitDispatchedMessage folds the duplicate).
+import { disabledChannelResponse } from "../_shared/crm_disabled_channels.ts";
 import * as log from "../_shared/logger.ts";
 import {
   createUnsecureClient,
@@ -291,7 +292,12 @@ async function send(
   }
 }
 
+// [crm] Kept as a constant so the code below stays type-checked and reachable.
+const CRM_CHANNEL_DISABLED: boolean = true;
+
 Deno.serve(async (req) => {
+  // [crm] Pre-pilot hardening: this channel is disabled (crm_disabled_channels.ts).
+  if (CRM_CHANNEL_DISABLED) return disabledChannelResponse(req);
   const token = req.headers.get("Authorization")?.replace("Bearer ", "");
 
   if (token !== SERVICE_ROLE_KEY) {

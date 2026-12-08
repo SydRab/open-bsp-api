@@ -2,6 +2,7 @@
 // open-bsp-whatsmeow). Mirrors whatsapp-management/instagram-management: the
 // UI talks to this function, never to the bridge directly; the bridge accepts
 // server-to-server calls only.
+import { disabledChannelResponse } from "../_shared/crm_disabled_channels.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Hono } from "@hono/hono";
 import { cors } from "jsr:@hono/hono/cors";
@@ -273,4 +274,6 @@ app.post("/whatsapp-web-management/sessions/events", async (c) => {
   return c.json({});
 });
 
-Deno.serve(app.fetch);
+// [crm] Pre-pilot hardening: this channel is disabled (crm_disabled_channels.ts).
+// Upstream: Deno.serve(app.fetch);
+Deno.serve((req) => disabledChannelResponse(req));

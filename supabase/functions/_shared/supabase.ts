@@ -26,6 +26,7 @@ export type {
   EndpointStatusResponse,
   IncomingStatus,
   OutgoingStatus,
+  WebhookPricing,
   WebhookStatus,
 } from "./types/status_types.ts";
 export type { ConversationType } from "./types/conversation_types.ts";

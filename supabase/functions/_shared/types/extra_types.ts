@@ -37,9 +37,48 @@ export type WhatsAppOrganizationAddressExtra = {
   phone_number?: string;
   verified_name?: string;
   flow_type?: "only_waba" | "new_phone_number" | "existing_phone_number";
-  access_token?: string; // Meta system-user token
+  // [crm] P2-02: the token itself lives in Supabase Vault
+  // (crm.set_whatsapp_access_token) -- extra has no column-level RLS, so a
+  // raw token here would be readable by any tenant member with row access.
+  // This is only the vault secret's id.
+  access_token_secret_id?: string;
+  // [crm] P2-02: set on rows created by the mock credential-exchange path
+  // (no real META_APP_ID/SECRET configured yet, e.g. Business Verification
+  // pending) -- never sends or receives real messages.
+  is_mock?: boolean;
   callback_url?: string | null;
   verify_token?: string | null;
+  // [crm] P2-03: which pipe-separated META_APP_ID entry issued this
+  // connection's token -- needed to resolve the matching app secret when
+  // debugging the token later (multi-app deployments only; absent means
+  // the default/first app).
+  application_id?: string;
+  // [crm] P2-03: token health, checked daily against Meta's Debug Token API
+  // (no refresh endpoint exists for Embedded Signup's Business Integration
+  // System User tokens -- an invalid/expiring one is flagged, not
+  // auto-refreshed; recovery is re-running Embedded Signup). Same field
+  // names as Instagram's refresh flow, for UI consistency.
+  token_checked_at?: string; // ISO; last health-check run
+  token_expires_at?: string | null; // ISO; null = never expires
+  needs_reauth?: string | null; // ISO; set when invalid or expiring soon
+  // [crm] P2-10: quality rating, polled daily against Meta's phone number
+  // GET endpoint (no webhook exists for this, unlike the messaging limit
+  // below) -- see whatsapp-management/number_health.ts.
+  quality_rating?: string | null; // "GREEN" | "YELLOW" | "RED" | "UNKNOWN" (not a closed set -- Meta's)
+  quality_checked_at?: string | null; // ISO; last quality-check run
+  // [crm] P2-10: messaging limit tier, the opposite shape -- no polling GET
+  // field for it, only ever updated from the phone_number_quality_update
+  // webhook (whatsapp_webhook_processing.ts).
+  messaging_limit_tier?: string | null; // "TIER_50".."TIER_UNLIMITED"/"TIER_NOT_SET"
+  messaging_limit_checked_at?: string | null; // ISO; last webhook-driven update
+  // [crm] P2-11: display-name change status, from the phone_number_name_update
+  // webhook (whatsapp_webhook_processing.ts) -- cleared once verified_name
+  // (refreshed by number_health.ts's daily poll) catches up to the
+  // requested name, i.e. the change actually took effect after re-registering.
+  name_status?: "APPROVED" | "REJECTED" | "PENDING" | "DEFERRED" | null;
+  requested_verified_name?: string | null;
+  name_rejection_reason?: string | null;
+  name_checked_at?: string | null; // ISO; last webhook-driven update
 };
 
 export type InstagramOrganizationAddressExtra = {

@@ -9,10 +9,8 @@ import type {
   TemplateData,
 } from "../_shared/supabase.ts";
 import dayjs from "dayjs";
-import {
-  fetchTemplate as fetchTemplateMethod,
-  listTemplates as listTemplatesMethod,
-} from "../whatsapp-management/templates.ts";
+import { fetchTemplate as fetchTemplateMethod } from "../whatsapp-management/templates.ts";
+import { isWindowOpen } from "../_shared/send_policy.ts";
 
 // Helper: Normalize phone number to digits only
 function normalizePhone(phone: string): string {
@@ -472,42 +470,63 @@ export async function sendMessage(params: SendMessageParams) {
     allowedAccounts,
   });
 
-  // Check service window if type is text
+  // Check service window if type is text. Same rule, same source of truth
+  // (conversations.last_inbound_at) as whatsapp-dispatcher's pre-send gate
+  // (_shared/send_policy.ts) -- this is a fast pre-check for a clear error
+  // back to the calling agent, not a separate enforcement path: the gate
+  // still runs again at actual dispatch time, since the window can close in
+  // the gap between this check and the message being sent.
   if (params.content.kind !== "template") {
-    const { data: lastMsg } = await params.supabase
-      .from("messages")
-      .select("timestamp")
+    const { data: conversation } = await params.supabase
+      .from("conversations")
+      .select("last_inbound_at")
       .eq("organization_id", params.orgId)
       .eq("organization_address", account.address)
-      .eq("conversation_address", contactPhone)
-      .not("sender_address", "is", null)
-      .order("timestamp", { ascending: false })
-      .limit(1)
+      .eq("service", "whatsapp")
+      .eq("address", contactPhone)
       .maybeSingle();
 
-    if (!lastMsg) {
+    if (!isWindowOpen(conversation?.last_inbound_at ?? null)) {
       throw new Error(
-        "Service window is closed (no prior incoming message). You must send a template content to open the service window.",
-      );
-    }
-
-    const diff = dayjs().diff(dayjs(lastMsg.timestamp), "hour");
-
-    if (diff >= 24) {
-      throw new Error(
-        "Service window is closed (24h+ since last user message). You must send a template content to re-open it.",
+        "Service window is closed (no contact reply in the last 24h, or none yet). You must send a template content to open the service window.",
       );
     }
   }
 
   // Validate content type is actively supported for sending via this tool
   const isSupported = (params.content.type === "text") ||
-    (params.content.type === "data" && params.content.kind === "template");
+    (params.content.type === "data" &&
+      (params.content.kind === "template" ||
+        params.content.kind === "interactive_buttons" ||
+        params.content.kind === "interactive_list" ||
+        params.content.kind === "interactive_flow"));
 
   if (!isSupported) {
     throw new Error(
-      "Unsupported content type. Only 'text' and 'template' (data/kind=template) are supported.",
+      "Unsupported content type. Only 'text', 'template', 'interactive_buttons', 'interactive_list' and 'interactive_flow' (all data/kind=...) are supported.",
     );
+  }
+
+  let content = params.content;
+
+  // [crm] P2-05: "AI replies" is one of render_with_disclaimer's documented
+  // content types (10-16_disclaimers.sql) -- this tool IS that sender. Only
+  // for free text; a template's disclaimer (if any) is a footer component
+  // baked in when the template was created (see pack_templates.ts), not
+  // appended at send time.
+  if (content.type === "text") {
+    const { data: rendered, error } = await params.supabase
+      .schema("crm")
+      .rpc("render_with_disclaimer", {
+        p_organization_id: params.orgId,
+        p_content_type: "ai_message",
+        p_text: content.text,
+      })
+      .single();
+
+    if (error) throw error;
+
+    content = { ...content, text: rendered.text };
   }
 
   await params.supabase
@@ -517,7 +536,7 @@ export async function sendMessage(params: SendMessageParams) {
       organization_address: account.address,
       conversation_address: contactPhone,
       service: "whatsapp",
-      content: params.content,
+      content,
     })
     .throwOnError();
 
@@ -544,15 +563,22 @@ export async function listTemplates(params: ListTemplatesParams) {
     allowedAccounts,
   });
 
-  const templates = await listTemplatesMethod(
-    params.supabase,
-    params.orgId,
-    account.address,
-  );
+  // [crm] P2-04: reads the local cache (crm.templates), not a live Meta
+  // call -- kept current by list/create/edit/delete syncs and the
+  // status/quality webhooks. Use the "Sync templates" UI action first if
+  // this looks stale.
+  const { data: templates, error } = await params.supabase
+    .schema("crm")
+    .from("templates")
+    .select("meta_id, name, status, category, language")
+    .eq("organization_id", params.orgId)
+    .eq("organization_address", account.address);
+
+  if (error) throw error;
 
   return {
-    templates: templates.map((t: TemplateData) => ({
-      id: t.id,
+    templates: (templates ?? []).map((t) => ({
+      id: t.meta_id,
       name: t.name,
       status: t.status,
       category: t.category,

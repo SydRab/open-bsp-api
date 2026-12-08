@@ -96,6 +96,39 @@ ORDER BY created_at DESC;
 - Migrations are **generated** from schema diffs, not manually written: edit the
   schema files under `supabase/schemas/`, then run
   `npx supabase db diff -f <migration_name>`.
+
+### Declarative sync is currently BLOCKED on this repo (interim method below)
+
+Found 2026-12-07 (ROADMAP P3-05e, not yet fixed): on the installed CLI (3.5.0),
+`npx supabase db diff` no longer reads `supabase/schemas/` at all — it diffs
+`supabase/migrations` against the live DB and says so in its own `--help` text.
+The replacement command, `npx supabase db schema declarative sync`, refuses to
+run on this repo: `DeclarativeCompatibilityError`, because `supabase/schemas`
+looks like a legacy pg-delta export missing an explicit `pg_net` extension
+declaration, and it warns that forcing it through anyway "can drop extensions or
+unschedule jobs" — a real risk given 18 pg_cron jobs and 9 extensions are
+currently live locally; do not force it.
+
+**Until P3-05e fixes the schema tree, hand-write the migration as the interim
+method** (first used for P3-05b's `20261207091500_crm_teams_routing_ui.sql`):
+
+1. Edit the schema files under `supabase/schemas/` exactly as normal — they stay
+   the source of truth and must match the migration exactly.
+2. Hand-write a migration file (`supabase/migrations/<timestamp>_<name>.sql`)
+   reproducing those schema edits verbatim (full `create or replace function`
+   bodies, `alter table` statements, etc.) — not a diff, the literal final SQL.
+3. Run `npx supabase db reset --local` and confirm it applies clean from
+   scratch.
+4. Run the **full** pgTAP suite (`npx supabase test db`), not just the test file
+   for the feature touched.
+5. Confirm every pg_cron job and extension still exists after the reset —
+   `select jobname from cron.job;` and `select extname from pg_extension;`
+   against the local stack — before trusting the reset at all.
+
+This does not relax the no-hand-edit rule below for normal (unblocked)
+circumstances — once P3-05e lands, go back to `db diff` for everything it can
+still produce, and hand-write only the cases below.
+
 - **Never hand-create or hand-edit a migration** except for a few exceptional
   cases that `db diff` can't produce:
   - **Trim spurious `revoke` noise** — `db diff` emits ~144

@@ -12,6 +12,7 @@
 // Tenant resolution: team_id → the workspace anchor row (service 'slack',
 // address = T…) → organization_id. One workspace = one org (enforced at
 // connect time).
+import { disabledChannelResponse } from "../_shared/crm_disabled_channels.ts";
 import * as log from "../_shared/logger.ts";
 import { createUnsecureClient } from "../_shared/supabase.ts";
 import { handleEvent, type SlackEnvelope } from "./events.ts";
@@ -62,7 +63,12 @@ async function verifySignature(req: Request, body: string): Promise<boolean> {
   return diff === 0;
 }
 
+// [crm] Kept as a constant so the code below stays type-checked and reachable.
+const CRM_CHANNEL_DISABLED: boolean = true;
+
 Deno.serve(async (req) => {
+  // [crm] Pre-pilot hardening: this channel is disabled (crm_disabled_channels.ts).
+  if (CRM_CHANNEL_DISABLED) return disabledChannelResponse(req);
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
   }

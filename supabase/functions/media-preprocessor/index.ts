@@ -1,3 +1,4 @@
+import { crmFeatureEnabled } from "../_shared/crm_features.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   createUnsecureClient,
@@ -140,6 +141,18 @@ Deno.serve(async (req) => {
 
     return new Response();
   };
+
+  // [crm] Pre-pilot hardening: media pre-processing is switched off
+  // (crm_features.ts) -- no Gemini cost, no student media sent to Google.
+  // The message is marked preprocessed so nothing waits on it.
+  if (
+    !(await crmFeatureEnabled(incoming.organization_id, "media_preprocessing"))
+  ) {
+    return await log_update_and_respond(
+      "info",
+      "Media pre-processing is switched off for this organization",
+    );
+  }
 
   const { data: conv } = await client
     .from("conversations")

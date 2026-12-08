@@ -64,6 +64,25 @@ create table public.conversations (
   -- API role UPDATE on any service but `local`: the policy is what keeps
   -- members out, so nothing here needs a column of its own.
   extra jsonb,
+  -- [crm] P2-05: the timestamp of the latest message on this conversation
+  -- with sender_address not null (contact-authored), denormalized off
+  -- public.messages so the outbound send gate can check "is the 24h
+  -- customer service window open" with an indexed point lookup instead of
+  -- an aggregate scan of message history on every send. Maintained by
+  -- public.update_conversation_last_inbound_at (03-05). Null means no
+  -- inbound message yet -- the window is closed.
+  last_inbound_at timestamp with time zone,
+  -- [crm] P3-01: the latest Click-to-WhatsApp referral seen on this
+  -- conversation (Meta's own object: source_url/source_type/source_id/
+  -- headline/body/ctwa_clid/media). Denormalized off the inbound message
+  -- that carried it, same mechanism as last_inbound_at above, but
+  -- deliberately simpler: this is a "what ad is this conversation about
+  -- right now" convenience cache, always the most recently PROCESSED
+  -- referral with no out-of-order guard -- the rigorous, out-of-order-safe
+  -- first-touch/last-touch attribution that actually matters for
+  -- reporting lives on crm.contacts (10-29k_referral.sql) instead.
+  -- Maintained by public.update_conversation_referral (02-03).
+  referral jsonb,
   created_at timestamp with time zone default now() not null,
   updated_at timestamp with time zone default now() not null
 );

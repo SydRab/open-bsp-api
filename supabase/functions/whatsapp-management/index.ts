@@ -15,21 +15,35 @@ import {
   deleteTemplate,
   editTemplate,
   fetchTemplate,
-  listTemplates,
+  syncTemplates,
 } from "./templates.ts";
+import { submitPackTemplates } from "./pack_templates.ts";
 import {
   deleteSignup,
   performEmbeddedSignup,
+  postRegisterPhoneNumber,
   recordSignupPopupEvent,
   SignupPayload,
   type SignupPopupEvent,
 } from "./embedded_signup.ts";
+import { checkTokenHealth } from "./token_health.ts";
+import { checkNumberQuality } from "./number_health.ts";
+import {
+  type BusinessProfileFields,
+  getBusinessProfile,
+  requestDisplayNameChange,
+  updateBusinessProfile,
+} from "./business_profile.ts";
+import { getWhatsAppAccessToken } from "../_shared/whatsapp_credentials.ts";
 import {
   type ManagementEnv,
   ownsAddress,
   requireRoles,
+  requireRolesOrOwnAddress,
   requireScope,
 } from "../_shared/management_auth.ts";
+
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 type TemplatePayload = {
   organization_id: string;
@@ -63,10 +77,14 @@ app.onError((err, c) => {
   return c.json({ message: "Internal Server Error" }, 500);
 });
 
-// Validate user or key (skip for public onboard routes)
+// Validate user or key (skip for public onboard routes and the
+// cron-invoked health check, which does its own service-role check below --
+// same pattern as instagram-management's /refresh-tokens)
 app.use("*", async (c, next) => {
   if (
-    c.req.path.endsWith("/onboard") || c.req.path.endsWith("/onboard/events")
+    c.req.path.endsWith("/onboard") ||
+    c.req.path.endsWith("/onboard/events") ||
+    c.req.path.endsWith("/check-token-health")
   ) {
     await next();
     return;
@@ -139,7 +157,10 @@ app.put(
     const { organization_id, organization_address, template } = await c.req
       .json<TemplatePayload>();
 
-    const client = c.get("supabase");
+    // Once the user has been authorized, use the unsecure client: syncing
+    // writes crm.templates, which (like organizations_addresses) members
+    // may read but not write directly.
+    const client = createUnsecureClient();
 
     // fetch
     if (template) {
@@ -153,14 +174,73 @@ app.put(
       return c.json(templateDetails);
     }
 
-    // list
-    const templates = await listTemplates(
+    // sync (list from Meta, upsert into crm.templates)
+    const summary = await syncTemplates(
       client,
       organization_id,
       organization_address,
     );
 
-    return c.json(templates);
+    return c.json(summary);
+  },
+);
+
+// [crm] P2-04: submits every not-yet-submitted message_template pack item
+// (organization_pack_items, kind = 'message_template') to Meta, one per
+// language, filling the footer with the org's current short disclaimer when
+// the pack item says attach_disclaimer.
+//
+// A pack can carry several templates in several languages each -- that's
+// several sequential Meta API calls in one invocation, which a live run
+// showed can exceed a single request's CPU/wall-clock budget. Ack now, work
+// after the response, same pattern (and the same local-tooling fallback)
+// as slack-webhook/index.ts. The UI doesn't get a submitted/failed count
+// back; it finds out by reloading the templates list (crm.templates), which
+// each createTemplate call keeps current as it completes.
+app.post(
+  "/whatsapp-management/templates/submit-pack",
+  requireRoles(["admin", "owner"]),
+  async (c) => {
+    const { organization_id, organization_address } = await c.req.json<{
+      organization_id: string;
+      organization_address: string;
+    }>();
+
+    // Writes crm.templates and (on failure) public.logs -- both service-role
+    // only, same reasoning as the sync route above.
+    const client = createUnsecureClient();
+
+    const work = submitPackTemplates(
+      client,
+      organization_id,
+      organization_address,
+    )
+      .then((summary) => {
+        log.info("Pack template submission finished", {
+          organization_id,
+          organization_address,
+          ...summary,
+        });
+      })
+      .catch((error) => {
+        log.error("Pack template submission failed", {
+          organization_id,
+          organization_address,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+
+    const runtime = globalThis as unknown as {
+      EdgeRuntime?: { waitUntil(p: Promise<unknown>): void };
+    };
+
+    if (runtime.EdgeRuntime?.waitUntil) {
+      runtime.EdgeRuntime.waitUntil(work);
+    } else {
+      await work;
+    }
+
+    return c.json({ status: "queued" });
   },
 );
 
@@ -171,7 +251,8 @@ app.post(
     const { organization_id, organization_address, template } = await c.req
       .json<TemplatePayload>();
 
-    const client = c.get("supabase");
+    // Writes crm.templates on success -- service-role only.
+    const client = createUnsecureClient();
 
     const response = await createTemplate(
       client,
@@ -191,7 +272,8 @@ app.patch(
     const { organization_id, organization_address, template } = await c.req
       .json<TemplatePayload>();
 
-    const client = c.get("supabase");
+    // Writes crm.templates on success -- service-role only.
+    const client = createUnsecureClient();
 
     const response = await editTemplate(
       client,
@@ -211,7 +293,8 @@ app.delete(
     const { organization_id, organization_address, template } = await c.req
       .json<TemplatePayload>();
 
-    const client = c.get("supabase");
+    // Deletes the crm.templates row(s) on success -- service-role only.
+    const client = createUnsecureClient();
 
     const response = await deleteTemplate(
       client,
@@ -328,6 +411,104 @@ app.delete(
     );
 
     return c.json(address);
+  },
+);
+
+// Business profile and display-name status (P2-11). Viewing is open to
+// any member; writing (editing the profile, requesting a name change, or
+// re-registering) needs admin+ unless the caller owns this user-scoped
+// address themselves -- same split as every other write here.
+
+app.get(
+  "/whatsapp-management/business-profile/:address",
+  requireRoles(["member", "admin", "owner"]),
+  async (c) => {
+    const organization_id = c.req.query("organization_id")!;
+    const address = c.req.param("address") ?? "";
+
+    const client = createUnsecureClient();
+    const access_token = await getWhatsAppAccessToken(
+      client,
+      organization_id,
+      address,
+    );
+    const profile = await getBusinessProfile(access_token, address);
+
+    return c.json(profile);
+  },
+);
+
+app.post(
+  "/whatsapp-management/business-profile/:address",
+  requireRolesOrOwnAddress("whatsapp", requireRoles(["admin", "owner"])),
+  async (c) => {
+    const organization_id = c.req.query("organization_id")!;
+    const address = c.req.param("address") ?? "";
+    const fields = await c.req.json<BusinessProfileFields>();
+
+    const client = createUnsecureClient();
+    const access_token = await getWhatsAppAccessToken(
+      client,
+      organization_id,
+      address,
+    );
+    const success = await updateBusinessProfile(access_token, address, fields);
+
+    return c.json({ success });
+  },
+);
+
+// Submits a new name for review -- the phone_number_name_update webhook
+// (whatsapp_webhook_processing.ts) reports the decision once Meta reviews
+// it, persisted onto organizations_addresses.extra.
+app.post(
+  "/whatsapp-management/display-name/:address",
+  requireRolesOrOwnAddress("whatsapp", requireRoles(["admin", "owner"])),
+  async (c) => {
+    const organization_id = c.req.query("organization_id")!;
+    const address = c.req.param("address") ?? "";
+    const { new_display_name } = await c.req.json<
+      { new_display_name: string }
+    >();
+
+    const client = createUnsecureClient();
+    const access_token = await getWhatsAppAccessToken(
+      client,
+      organization_id,
+      address,
+    );
+    const success = await requestDisplayNameChange(
+      access_token,
+      address,
+      new_display_name,
+    );
+
+    return c.json({ success });
+  },
+);
+
+// The step after Meta approves a name change: re-registers the number so
+// the new name actually takes effect. Needs the number's own 2-step
+// verification PIN -- asked for right here, never stored (unlike the
+// Embedded Signup flow's own registration call, which uses a fixed
+// placeholder PIN for a brand-new number that has none yet to match).
+app.post(
+  "/whatsapp-management/display-name/:address/reregister",
+  requireRolesOrOwnAddress("whatsapp", requireRoles(["admin", "owner"])),
+  async (c) => {
+    const organization_id = c.req.query("organization_id")!;
+    const address = c.req.param("address") ?? "";
+    const { pin } = await c.req.json<{ pin: string }>();
+
+    const client = createUnsecureClient();
+    const access_token = await getWhatsAppAccessToken(
+      client,
+      organization_id,
+      address,
+    );
+    const success = await postRegisterPhoneNumber(access_token, address, pin);
+
+    return c.json({ success });
   },
 );
 
@@ -513,6 +694,39 @@ app.post("/whatsapp-management/onboard/events", async (c) => {
   });
 
   return c.body(null, 204);
+});
+
+// [crm] P2-03: token health check (invoked by the daily cron with the
+// service-role key, same as instagram-management's /refresh-tokens). No
+// refresh endpoint exists for Embedded Signup's tokens, so this flags
+// needs_reauth rather than rotating anything -- see token_health.ts.
+app.post("/whatsapp-management/check-token-health", async (c) => {
+  const token = c.req.header("Authorization")?.replace("Bearer ", "");
+
+  if (token !== SERVICE_ROLE_KEY) {
+    throw new HTTPException(401, { message: "Unauthorized" });
+  }
+
+  const client = createUnsecureClient();
+  const summary = await checkTokenHealth(client);
+
+  return c.json(summary);
+});
+
+// [crm] P2-10: quality-rating check (invoked by the daily cron, same
+// pattern as check-token-health). No webhook exists for quality_rating --
+// see number_health.ts.
+app.post("/whatsapp-management/check-number-quality", async (c) => {
+  const token = c.req.header("Authorization")?.replace("Bearer ", "");
+
+  if (token !== SERVICE_ROLE_KEY) {
+    throw new HTTPException(401, { message: "Unauthorized" });
+  }
+
+  const client = createUnsecureClient();
+  const summary = await checkNumberQuality(client);
+
+  return c.json(summary);
 });
 
 Deno.serve(app.fetch);
