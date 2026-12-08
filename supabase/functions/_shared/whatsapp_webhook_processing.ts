@@ -21,6 +21,7 @@ import {
   type WebhookError,
   type WebhookHistoryMessage,
   type WebhookIncomingMessage,
+  type WebhookStatus,
   type WhatsAppOrganizationAddressExtra,
 } from "./supabase.ts";
 import {
@@ -198,6 +199,22 @@ async function downloadMediaItem({
   message.content.file.uri = uri; // Overwrite WA media id with the internal uri
 
   return message;
+}
+
+/**
+ * A Meta status webhook entry as the patch merged into messages.status.
+ * [crm] P4-09: also keeps Meta's billing verdict (pricing.type/category) for
+ * campaign "actual cost" -- extracted from the loop below so it is testable.
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
+ */
+export function webhookStatusToOutgoingStatus(
+  status: WebhookStatus,
+): OutgoingStatus {
+  return {
+    [status.status]: new Date(parseInt(status.timestamp) * 1000).toISOString(),
+    errors: status.errors,
+    pricing: status.pricing,
+  };
 }
 
 export function webhookMessageToIncomingMessage(
@@ -1006,12 +1023,7 @@ export async function processWhatsAppWebhookPayload(
         for (const status of value.statuses) {
           statuses.push({
             external_id: status.id,
-            status: {
-              [status.status]: new Date(
-                parseInt(status.timestamp) * 1000,
-              ).toISOString(),
-              errors: status.errors,
-            },
+            status: webhookStatusToOutgoingStatus(status),
           });
         }
       }

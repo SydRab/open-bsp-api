@@ -270,6 +270,10 @@ grant execute on function crm.cancel_campaign(uuid) to authenticated;
 grant execute on function crm.get_campaign_progress(uuid) to authenticated;
 grant execute on function crm.estimate_campaign_tier_headroom(uuid) to authenticated;
 grant execute on function crm.list_campaign_dead_letters(uuid) to authenticated;
+-- [crm] P4-09: campaign analytics (10-29zs). Only the public entry point is
+-- member-callable; the _-prefixed helpers stay internal (no grant beyond the
+-- blanket service_role baseline), and run inside it as the definer.
+grant execute on function crm.get_campaign_analytics(uuid) to authenticated;
 grant execute on function crm.format_custom_field(uuid, text, text, jsonb, text) to anon, authenticated;
 -- Used by the functions above, which run as the caller.
 grant execute on function crm.clean_custom_fields(jsonb) to anon, authenticated;

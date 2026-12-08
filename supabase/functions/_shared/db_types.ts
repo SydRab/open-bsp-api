@@ -3037,7 +3037,39 @@ export type Database = {
         };
         Returns: undefined;
       };
+      _campaign_analytics_scope: { Args: { p_organization_id: string }; Returns: string };
+      _campaign_failure_group: {
+        Args: { p_category: string; p_code: number };
+        Returns: string;
+      };
       _campaign_hitting_marketing_limit: { Args: { p_campaign_id: string }; Returns: boolean };
+      _campaign_recipient_outcomes: {
+        Args: { p_campaign_id: string; p_visible_agents: string[] };
+        Returns: {
+          assigned_to: string;
+          contact_id: string;
+          delivered_at: string;
+          error_code: number;
+          failed_at: string;
+          failure_group: string;
+          first_click_at: string;
+          lead_id: string;
+          opted_out_at: string;
+          pricing_category: string;
+          pricing_type: string;
+          read_at: string;
+          recipient_id: string;
+          recipient_status: string;
+          replied_at: string;
+          sent_at: string;
+          skip_reason: string;
+          stage_moved_at: string;
+        }[];
+      };
+      _campaign_visible_agents: {
+        Args: { p_organization_id: string; p_scope: string };
+        Returns: string[];
+      };
       _create_notification: {
         Args: {
           p_agent_id: string;
@@ -3119,6 +3151,7 @@ export type Database = {
         Args: { p_lead_id: string; p_organization_id: string };
         Returns: string;
       };
+      _message_error_code: { Args: { p_status: Json }; Returns: number };
       _next_qualification_question: {
         Args: { p_contact_id: string; p_organization_id: string };
         Returns: {
@@ -3563,6 +3596,30 @@ export type Database = {
           target_id: string;
           target_name: string;
           target_type: string;
+        }[];
+      };
+      get_campaign_analytics: {
+        Args: { p_campaign_id: string };
+        Returns: {
+          actual_cost: number;
+          audience: number;
+          billable: number;
+          billable_by_category: Json;
+          clicked: number;
+          currency: string;
+          delivered: number;
+          estimated_cost: number;
+          failed: number;
+          failures: Json;
+          opted_out: number;
+          pending: number;
+          pricing_known: number;
+          read: number;
+          replied: number;
+          scope: string;
+          sent: number;
+          skipped: number;
+          stage_moved: number;
         }[];
       };
       get_campaign_progress: {
