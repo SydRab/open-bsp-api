@@ -121,6 +121,7 @@ insert into billing.costs (provider, product, quantity, unit, pricing) values
 --    - enderman@craft.com (member, crm role: viewer)
 --    - bat@craft.com (pending invitation - not registered)
 --    - wolf@craft.com (crm role: sales_manager) -- P3-05b test fixture
+--    (admin@craft.com / admin is a platform admin in no organization -- pre-pilot hardening)
 --    - fox@craft.com, rabbit@craft.com (crm role: sales_rep) -- P3-05b test fixtures
 --      Assigning wolf's sales_manager role below is this org's first sales_rep/sales_manager
 --      role grant, so it bootstraps the default "Sales" team (crm._ensure_default_team via the
@@ -172,6 +173,16 @@ insert into auth.identities (id, user_id, provider_id, identity_data, provider, 
   ('2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71', '{"sub": "2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d71", "email":"fox@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now())),
   ('3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72', '{"sub": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e72", "email":"rabbit@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()))
 ;
+
+-- [crm] Pre-pilot hardening: a platform admin (crm.platform_admins), in no
+-- organization. Since 2026-12-08 only platform admins can create
+-- organizations (10-29zv), so this is the local user for that flow and for
+-- the Admin console: admin@craft.com / admin.
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data, email_confirmed_at, created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change) values
+  ('00000000-0000-0000-0000-000000000000', '4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73', 'authenticated', 'authenticated', 'admin@craft.com', crypt('admin', gen_salt('bf')), '{"provider":"email","providers":["email"]}', '{"name": "Platform Admin", "email": "admin@craft.com"}', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()), '', '', '', '');
+insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at) values
+  ('4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73', '4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73', '4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73', '{"sub": "4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73", "email":"admin@craft.com"}', 'email', timezone('utc'::text, now()), timezone('utc'::text, now()), timezone('utc'::text, now()));
+insert into crm.platform_admins (user_id) values ('4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f73');
 
 -- Mountain Peaks: the org-creation trigger already auto-subscribed it to the lowest tier
 -- ('free', capped at 3 members). P3-05b's test fixtures below add 3 more agents (6 total),

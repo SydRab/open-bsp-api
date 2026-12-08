@@ -8,6 +8,10 @@ begin;
 
 select plan(55);
 
+-- Pre-pilot hardening: seed.sql now has a platform admin (admin@craft.com).
+-- This file starts from "no admin yet", so remove it (rolled back at the end).
+delete from crm.platform_admins;
+
 select tests.create_user('admin1@test.local') as admin1 \gset
 select tests.create_user('admin2@test.local') as admin2 \gset
 select tests.create_user('owner@test.local') as owner_user \gset
